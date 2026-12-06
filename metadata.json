@@ -1,0 +1,6 @@
+{
+  "name": "CalRing Pro",
+  "description": "Rick's personal weight and muscle gain calorie tracker with instant AI food scanning, timely meal plans, monthly reports, and consistency tracking.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
