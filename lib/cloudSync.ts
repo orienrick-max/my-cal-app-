@@ -15,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import type {
+  CuteAlarmConfig,
   DayLog,
   GoalFocusKey,
   MacroSplitKey,
@@ -28,7 +29,9 @@ import type {
 import {
   STATE_VERSION,
   formatShortMonthDay,
+  getDefaultCuteAlarm,
   getFreshState,
+  normalizeCuteAlarm,
   parseISO,
 } from './tracker';
 import { OperationType, db, handleFirestoreError } from './firebase';
@@ -109,6 +112,7 @@ export async function loadUserCloudState(
       darkMode: fresh.darkMode,
       ringMode: fresh.ringMode,
       mealTemplate: [] as MealTemplateItem[],
+      cuteAlarm: getDefaultCuteAlarm(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -215,6 +219,7 @@ export async function loadUserCloudState(
       ? (p.mealTemplate as MealTemplateItem[]).slice(0, 12).map(sanitizeTemplateItem)
       : [],
     days,
+    cuteAlarm: normalizeCuteAlarm(p.cuteAlarm),
   };
 
   return { state: loadedState, remoteDayIds, remoteWeightIds };
@@ -235,6 +240,7 @@ export async function updateUserProfileFields(
     darkMode: boolean;
     ringMode: RingMode;
     mealTemplate: MealTemplateItem[];
+    cuteAlarm: CuteAlarmConfig;
   }>
 ): Promise<void> {
   const path = `users/${uid}`;
@@ -275,6 +281,9 @@ export async function updateUserProfileFields(
   }
   if (fields.mealTemplate !== undefined) {
     payload.mealTemplate = fields.mealTemplate.slice(0, 12).map(sanitizeTemplateItem);
+  }
+  if (fields.cuteAlarm !== undefined) {
+    payload.cuteAlarm = normalizeCuteAlarm(fields.cuteAlarm);
   }
 
   try {
@@ -410,6 +419,7 @@ export async function resetUserCloudData(
     startWeight: freshState.startWeight,
     goalWeight: freshState.goalWeight,
     mealTemplate: [],
+    cuteAlarm: getDefaultCuteAlarm(),
   });
 }
 
@@ -430,6 +440,7 @@ export async function importBackupToCloud(
     darkMode: imported.darkMode,
     ringMode: imported.ringMode,
     mealTemplate: imported.mealTemplate,
+    cuteAlarm: imported.cuteAlarm,
   });
 
   for (const [iso, dayLog] of Object.entries(imported.days)) {

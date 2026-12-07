@@ -1007,11 +1007,15 @@ export function StreakInfoModal({ open, streak, onClose }: StreakInfoModalProps)
                 </span>
               </p>
               <p className="text-[12.5px] font-semibold text-[var(--text-secondary)] mt-1">
-                {streak.status === 'halved'
-                  ? 'Half flame — 1 day missed. Complete today to restore full fire.'
-                  : streak.status === 'zero'
-                    ? 'Fire reset after 2 missed days. Complete today to reignite.'
-                    : 'Full flame — consistent every day.'}
+                {streak.alarmPenalty === 'zero'
+                  ? 'Cute Alarm missed twice — fire streak reset to 0.'
+                  : streak.alarmPenalty === 'halved'
+                    ? 'Cute Alarm missed once — fire streak cut in half.'
+                    : streak.status === 'halved'
+                      ? 'Half flame — 1 day missed. Complete today to restore full fire.'
+                      : streak.status === 'zero'
+                        ? 'Fire reset after 2 missed days. Complete today to reignite.'
+                        : 'Full flame — consistent every day.'}
               </p>
             </div>
 
@@ -1042,13 +1046,13 @@ export function StreakInfoModal({ open, streak, onClose }: StreakInfoModalProps)
                 <span className="font-bold text-[var(--green)] font-mono-num">+1 day</span>
               </div>
               <div className="min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2">
-                <span className="font-semibold">Miss 1 day</span>
+                <span className="font-semibold">Miss 1 day or 1 Cute Alarm</span>
                 <span className="font-bold text-[var(--flame-strong)] font-mono-num">
                   Half fire (½)
                 </span>
               </div>
               <div className="min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2">
-                <span className="font-semibold">Miss 2 consecutive days</span>
+                <span className="font-semibold">Miss 2 days or 2 Cute Alarms</span>
                 <span className="font-bold text-[var(--danger)] font-mono-num">
                   Resets to 0
                 </span>

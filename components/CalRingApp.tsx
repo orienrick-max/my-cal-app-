@@ -24,19 +24,27 @@ import type {
   WeightEntry,
 } from '@/lib/types';
 import {
+  CUTE_ALARM_RING_DURATION_SEC,
   addDaysISO,
   applyOnboardingToState,
   computeDayStats,
   computeFireStreak,
   computeMonthSummary,
+  computeNextAlarmScheduledFor,
+  evaluateAlarmTrigger,
   formatShortMonthDay,
+  formatTime12h,
   getFreshState,
   getMacroTargets,
   getOrCreateDay,
   getTodayISO,
   normalizeLoadedState,
   parseISO,
+  parseScheduledForLocal,
+  recordCuteAlarmCompleted,
+  recordCuteAlarmMissed,
 } from '@/lib/tracker';
+import { cuteAlarmAudio } from '@/lib/alarmAudio';
 import {
   clearCachedUserState,
   loadCachedUserState,
@@ -57,6 +65,7 @@ import HomeView from './HomeView';
 import ProgressView from './ProgressView';
 import ProfileView from './ProfileView';
 import ScanCameraModal from './ScanCameraModal';
+import CuteAlarmRingingModal from './CuteAlarmRingingModal';
 import PWAInstallButton from './PWAInstallButton';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import {
@@ -110,6 +119,11 @@ function CalRingAppInner() {
   const [weightGoalOpen, setWeightGoalOpen] = useState<boolean>(false);
   const [targetModalOpen, setTargetModalOpen] = useState<boolean>(false);
   const [streakInfoOpen, setStreakInfoOpen] = useState<boolean>(false);
+  const [alarmRinging, setAlarmRinging] = useState<boolean>(false);
+  const [alarmTestMode, setAlarmTestMode] = useState<boolean>(false);
+  const [alarmRemainingSec, setAlarmRemainingSec] = useState<number>(
+    CUTE_ALARM_RING_DURATION_SEC
+  );
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -117,6 +131,7 @@ function CalRingAppInner() {
   const remoteDayIdsRef = useRef<Set<string>>(new Set());
   const remoteWeightIdsRef = useRef<Set<string>>(new Set());
   const userRef = useRef<UserAccountInfo | null>(null);
+  const notifiedAlarmKeyRef = useRef<string>('');
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -236,8 +251,8 @@ function CalRingAppInner() {
   );
 
   const streak = useMemo(
-    () => computeFireStreak(state.days, todayIso),
-    [state.days, todayIso]
+    () => computeFireStreak(state.days, todayIso, state.cuteAlarm),
+    [state.days, todayIso, state.cuteAlarm]
   );
 
   const monthSummary = useMemo(
@@ -823,6 +838,203 @@ function CalRingAppInner() {
     showToast,
   ]);
 
+  // Cute Alarm Handlers
+  const handleToggleCuteAlarm = useCallback(
+    (enabled: boolean) => {
+      cuteAlarmAudio.unlock();
+      if (
+        enabled &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'default'
+      ) {
+        void Notification.requestPermission().catch(() => undefined);
+      }
+
+      const currentUid = userRef.current?.uid;
+      let nextTime = '07:00';
+      setState((prev) => {
+        nextTime = prev.cuteAlarm.time;
+        const nextAlarm = {
+          ...prev.cuteAlarm,
+          enabled,
+          scheduledFor: enabled ? computeNextAlarmScheduledFor(prev.cuteAlarm.time) : '',
+        };
+        if (currentUid) {
+          void updateUserProfileFields(currentUid, { cuteAlarm: nextAlarm }).catch((err) =>
+            console.error('Failed to sync Cute Alarm toggle:', err)
+          );
+        }
+        return { ...prev, cuteAlarm: nextAlarm };
+      });
+      showToast(
+        enabled
+          ? `Cute Alarm set for ${formatTime12h(nextTime)}`
+          : 'Cute Alarm turned off'
+      );
+    },
+    [showToast]
+  );
+
+  const handleChangeCuteAlarmTime = useCallback(
+    (time24: string) => {
+      if (!/^[0-2][0-9]:[0-5][0-9]$/.test(time24)) return;
+      cuteAlarmAudio.unlock();
+      const currentUid = userRef.current?.uid;
+      setState((prev) => {
+        const nextAlarm = {
+          ...prev.cuteAlarm,
+          time: time24,
+          scheduledFor: prev.cuteAlarm.enabled
+            ? computeNextAlarmScheduledFor(time24)
+            : '',
+        };
+        if (currentUid) {
+          void updateUserProfileFields(currentUid, { cuteAlarm: nextAlarm }).catch((err) =>
+            console.error('Failed to sync Cute Alarm time:', err)
+          );
+        }
+        return { ...prev, cuteAlarm: nextAlarm };
+      });
+      showToast(`Alarm time set to ${formatTime12h(time24)}`);
+    },
+    [showToast]
+  );
+
+  const handleTestCuteAlarm = useCallback(() => {
+    cuteAlarmAudio.unlock();
+    setAlarmTestMode(true);
+    setAlarmRemainingSec(CUTE_ALARM_RING_DURATION_SEC);
+    setAlarmRinging(true);
+  }, []);
+
+  const handleAlarmVerifiedWaterGlass = useCallback(() => {
+    cuteAlarmAudio.stop();
+    const wasTest = alarmTestMode;
+    setAlarmRinging(false);
+    setAlarmTestMode(false);
+    setAlarmRemainingSec(CUTE_ALARM_RING_DURATION_SEC);
+
+    if (wasTest) {
+      showToast('Water glass verified — Cute Alarm is ready!');
+      return;
+    }
+
+    const currentUid = userRef.current?.uid;
+    setState((prev) => {
+      const updatedAlarm = recordCuteAlarmCompleted(prev.cuteAlarm, todayIso);
+      if (currentUid) {
+        void updateUserProfileFields(currentUid, { cuteAlarm: updatedAlarm }).catch((err) =>
+          console.error('Failed to sync Cute Alarm completion:', err)
+        );
+      }
+      return { ...prev, cuteAlarm: updatedAlarm };
+    });
+
+    confetti({
+      particleCount: 45,
+      spread: 58,
+      origin: { y: 0.65 },
+      colors: ['#111111', '#1F7A38', '#38BDF8', '#F59E0B'],
+    });
+    showToast('Good morning! Water glass verified — streak protected');
+  }, [alarmTestMode, todayIso, showToast]);
+
+  const handleCancelTestAlarm = useCallback(() => {
+    cuteAlarmAudio.stop();
+    setAlarmRinging(false);
+    setAlarmTestMode(false);
+    setAlarmRemainingSec(CUTE_ALARM_RING_DURATION_SEC);
+  }, []);
+
+  // 1-second Cute Alarm Scheduler & 3-Minute Auto-Stop Watcher
+  useEffect(() => {
+    if (!user || !state.onboardingCompleted) return;
+
+    const tick = () => {
+      if (alarmTestMode && alarmRinging) {
+        setAlarmRemainingSec((sec) => {
+          if (sec <= 1) {
+            cuteAlarmAudio.stop();
+            setAlarmRinging(false);
+            setAlarmTestMode(false);
+            return CUTE_ALARM_RING_DURATION_SEC;
+          }
+          return sec - 1;
+        });
+        return;
+      }
+
+      if (!state.cuteAlarm.enabled || !state.cuteAlarm.scheduledFor) {
+        return;
+      }
+
+      const now = new Date();
+      const trigger = evaluateAlarmTrigger(state.cuteAlarm, now);
+
+      if (trigger === 'ringing') {
+        const target = parseScheduledForLocal(state.cuteAlarm.scheduledFor);
+        const rem = target
+          ? Math.max(
+              1,
+              Math.ceil(
+                (target.getTime() + CUTE_ALARM_RING_DURATION_SEC * 1000 - now.getTime()) /
+                  1000
+              )
+            )
+          : CUTE_ALARM_RING_DURATION_SEC;
+        setAlarmTestMode(false);
+        setAlarmRemainingSec(rem);
+        setAlarmRinging(true);
+
+        if (
+          notifiedAlarmKeyRef.current !== state.cuteAlarm.scheduledFor &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          notifiedAlarmKeyRef.current = state.cuteAlarm.scheduledFor;
+          try {
+            new Notification('Cute Alarm — Wake up!', {
+              body: 'Snap a photo of your glass of water to stop the alarm.',
+              icon: '/pwa-192x192.png',
+            });
+          } catch {
+            // Ignore notification errors
+          }
+        }
+      } else if (trigger === 'missed') {
+        cuteAlarmAudio.stop();
+        setAlarmRinging(false);
+        setAlarmTestMode(false);
+        setAlarmRemainingSec(CUTE_ALARM_RING_DURATION_SEC);
+
+        const missIso =
+          /^\d{4}-\d{2}-\d{2}/.test(state.cuteAlarm.scheduledFor)
+            ? state.cuteAlarm.scheduledFor.slice(0, 10)
+            : todayIso;
+        const updatedAlarm = recordCuteAlarmMissed(state.cuteAlarm, missIso);
+        const currentUid = userRef.current?.uid;
+
+        setState((prev) => ({ ...prev, cuteAlarm: updatedAlarm }));
+        if (currentUid) {
+          void updateUserProfileFields(currentUid, { cuteAlarm: updatedAlarm }).catch(
+            (err) => console.error('Failed to sync missed Cute Alarm:', err)
+          );
+        }
+
+        showToast(
+          updatedAlarm.consecutiveMisses >= 2
+            ? 'Cute Alarm missed twice — fire streak reset to 0'
+            : 'Cute Alarm missed (3m elapsed) — fire streak cut in half'
+        );
+      }
+    };
+
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
+  }, [user, state.onboardingCompleted, state.cuteAlarm, alarmTestMode, alarmRinging, todayIso, showToast]);
+
   // 1. Auth/Cloud loading splash
   if (!authReady || cloudLoading) {
     return (
@@ -1065,6 +1277,9 @@ function CalRingAppInner() {
                   onExportBackup={handleExportBackup}
                   onImportBackup={handleImportBackup}
                   onResetDemo={handleResetDemo}
+                  onToggleCuteAlarm={handleToggleCuteAlarm}
+                  onChangeCuteAlarmTime={handleChangeCuteAlarmTime}
+                  onTestCuteAlarm={handleTestCuteAlarm}
                 />
               </motion.div>
             )}
@@ -1173,6 +1388,17 @@ function CalRingAppInner() {
         open={streakInfoOpen}
         streak={streak}
         onClose={() => setStreakInfoOpen(false)}
+      />
+
+      {/* Un-dismissable Morning Cute Alarm Ringing Modal (Water Glass Photo to Stop) */}
+      <CuteAlarmRingingModal
+        open={alarmRinging}
+        alarmTime={state.cuteAlarm.time}
+        volume={state.cuteAlarm.volume}
+        remainingSeconds={alarmRemainingSec}
+        isTestMode={alarmTestMode}
+        onVerifiedWaterGlass={handleAlarmVerifiedWaterGlass}
+        onCancelTest={alarmTestMode ? handleCancelTestAlarm : undefined}
       />
 
       {/* Minimalist Floating Toast */}

@@ -80,6 +80,16 @@ export interface SampleDish {
   time: string;
 }
 
+export interface CuteAlarmConfig {
+  enabled: boolean;
+  time: string; // HH:MM 24h
+  scheduledFor: string; // Local YYYY-MM-DDTHH:MM or ''
+  volume: number; // 0.5 - 1.0
+  consecutiveMisses: number;
+  missDates: string[];
+  completedDates: string[];
+}
+
 export interface TrackerState {
   version: number;
   displayName: string;
@@ -99,6 +109,7 @@ export interface TrackerState {
   weeklyWeights: WeightEntry[];
   mealTemplate: MealTemplateItem[];
   days: Record<string, DayLog>;
+  cuteAlarm: CuteAlarmConfig;
 }
 
 export interface DayStats {
@@ -127,6 +138,7 @@ export interface StreakInfo {
   status: StreakStatus;
   missedYesterday: boolean;
   consecutiveMisses: number;
+  alarmPenalty?: 'none' | 'halved' | 'zero';
   weekDays: WeekStreakDay[];
 }
 

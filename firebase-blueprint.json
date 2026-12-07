@@ -73,6 +73,10 @@
           "type": "array",
           "description": "Bounded list (max 12) of user-saved recurring daily meal slots"
         },
+        "cuteAlarm": {
+          "type": "object",
+          "description": "Optional one-time morning Cute Alarm configuration and miss/completion history for Fire Streak enforcement"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

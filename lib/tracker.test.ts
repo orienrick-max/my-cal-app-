@@ -6,14 +6,19 @@ import {
   computeDayStats,
   computeFireStreak,
   computeMonthSummary,
+  computeNextAlarmScheduledFor,
   createDayFromTemplate,
+  evaluateAlarmTrigger,
   filterWeightsByRange,
   formatTime12h,
+  getDefaultCuteAlarm,
   getFirstName,
   getFreshState,
   getMacroTargets,
   getRelativeLabel,
   normalizeLoadedState,
+  recordCuteAlarmCompleted,
+  recordCuteAlarmMissed,
   scaleNutrition,
 } from './tracker';
 import type { DayLog, MealTemplateItem, ScannedFoodResult, WeightEntry } from './types';
@@ -298,5 +303,64 @@ describe('CalRing Pro Minimalist Tracking, Fresh Day-1 & Fire Streak Logic', () 
     assert.equal(stats.calories, 1000);
     assert.equal(stats.completedCount, 2);
     assert.equal(stats.planPct, 40);
+  });
+
+  it('schedules Cute Alarm for next occurrence and enforces 3-minute ring / miss window', () => {
+    // At 06:30, setting 07:00 schedules today
+    const morningNow = new Date(2026, 11, 7, 6, 30, 0);
+    const scheduledToday = computeNextAlarmScheduledFor('07:00', morningNow);
+    assert.equal(scheduledToday, '2026-12-07T07:00');
+
+    // At 08:30, setting 07:00 schedules tomorrow
+    const laterNow = new Date(2026, 11, 7, 8, 30, 0);
+    const scheduledTomorrow = computeNextAlarmScheduledFor('07:00', laterNow);
+    assert.equal(scheduledTomorrow, '2026-12-08T07:00');
+
+    const armed = {
+      ...getDefaultCuteAlarm(),
+      enabled: true,
+      time: '07:00',
+      scheduledFor: '2026-12-07T07:00',
+    };
+
+    assert.equal(evaluateAlarmTrigger(armed, new Date(2026, 11, 7, 6, 59, 59)), 'idle');
+    assert.equal(evaluateAlarmTrigger(armed, new Date(2026, 11, 7, 7, 0, 0)), 'ringing');
+    assert.equal(evaluateAlarmTrigger(armed, new Date(2026, 11, 7, 7, 2, 59)), 'ringing');
+    assert.equal(evaluateAlarmTrigger(armed, new Date(2026, 11, 7, 7, 3, 0)), 'missed');
+  });
+
+  it('cuts fire streak in HALF on 1st missed Cute Alarm and resets to ZERO on 2nd miss', () => {
+    const today = '2026-12-10';
+    const days: Record<string, DayLog> = {};
+    // 10 consecutive days followed before today
+    for (let i = 10; i >= 1; i--) {
+      const iso = addDaysISO(today, -i);
+      days[iso] = createDayFromTemplate(iso, 2800, TEST_MEAL_TEMPLATE, 5);
+    }
+
+    // Baseline streak = 10
+    const baseline = computeFireStreak(days, today, getDefaultCuteAlarm());
+    assert.equal(baseline.count, 10);
+    assert.equal(baseline.status, 'full');
+
+    // 1st Cute Alarm miss today -> 10 halves to 5
+    const missedOnce = recordCuteAlarmMissed(getDefaultCuteAlarm(), today);
+    const afterOneMiss = computeFireStreak(days, today, missedOnce);
+    assert.equal(afterOneMiss.count, 5);
+    assert.equal(afterOneMiss.status, 'halved');
+    assert.equal(afterOneMiss.alarmPenalty, 'halved');
+
+    // 2nd Cute Alarm miss (yesterday + today) -> streak resets to 0
+    const missedYesterday = recordCuteAlarmMissed(getDefaultCuteAlarm(), '2026-12-09');
+    const missedTwice = recordCuteAlarmMissed(missedYesterday, today);
+    const afterTwoMisses = computeFireStreak(days, today, missedTwice);
+    assert.equal(afterTwoMisses.count, 0);
+    assert.equal(afterTwoMisses.status, 'zero');
+    assert.equal(afterTwoMisses.alarmPenalty, 'zero');
+
+    // Completing an alarm with water glass photo resets consecutiveMisses to 0
+    const completed = recordCuteAlarmCompleted(missedYesterday, today);
+    assert.equal(completed.consecutiveMisses, 0);
+    assert.equal(completed.enabled, false);
   });
 });

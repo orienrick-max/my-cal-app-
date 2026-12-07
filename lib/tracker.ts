@@ -1,4 +1,5 @@
 import type {
+  CuteAlarmConfig,
   DayLog,
   DayStats,
   GoalFocusKey,
@@ -17,6 +18,154 @@ import type {
   WeightRangeKey,
   WeekStreakDay,
 } from './types';
+
+export const CUTE_ALARM_RING_DURATION_SEC = 180; // 3 minutes auto-stop
+
+export function getDefaultCuteAlarm(): CuteAlarmConfig {
+  return {
+    enabled: false,
+    time: '07:00',
+    scheduledFor: '',
+    volume: 1.0,
+    consecutiveMisses: 0,
+    missDates: [],
+    completedDates: [],
+  };
+}
+
+export function normalizeCuteAlarm(raw: unknown): CuteAlarmConfig {
+  const base = getDefaultCuteAlarm();
+  if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Partial<CuteAlarmConfig>;
+  const time =
+    typeof r.time === 'string' && /^[0-2][0-9]:[0-5][0-9]$/.test(r.time)
+      ? r.time
+      : base.time;
+  const scheduledFor =
+    typeof r.scheduledFor === 'string' && r.scheduledFor.length <= 40
+      ? r.scheduledFor
+      : '';
+  const volume =
+    typeof r.volume === 'number' && !Number.isNaN(r.volume)
+      ? Math.max(0.5, Math.min(1.0, Math.round(r.volume * 100) / 100))
+      : 1.0;
+  const consecutiveMisses =
+    typeof r.consecutiveMisses === 'number' && !Number.isNaN(r.consecutiveMisses)
+      ? Math.max(0, Math.min(100, Math.round(r.consecutiveMisses)))
+      : 0;
+  const isoRegex = /^\d{4}-\d{2}-\d{2}$/;
+  const missDates = Array.isArray(r.missDates)
+    ? Array.from(
+        new Set(r.missDates.filter((d): d is string => typeof d === 'string' && isoRegex.test(d)))
+      )
+        .sort()
+        .slice(-60)
+    : [];
+  const completedDates = Array.isArray(r.completedDates)
+    ? Array.from(
+        new Set(
+          r.completedDates.filter((d): d is string => typeof d === 'string' && isoRegex.test(d))
+        )
+      )
+        .sort()
+        .slice(-60)
+    : [];
+
+  return {
+    enabled: Boolean(r.enabled) && Boolean(scheduledFor),
+    time,
+    scheduledFor: Boolean(r.enabled) ? scheduledFor : '',
+    volume,
+    consecutiveMisses,
+    missDates,
+    completedDates,
+  };
+}
+
+/**
+ * Computes the next one-time local alarm timestamp ("YYYY-MM-DDTHH:MM") for HH:MM.
+ * If HH:MM is still in the future today, schedules today; otherwise schedules tomorrow.
+ */
+export function computeNextAlarmScheduledFor(
+  time24: string,
+  now: Date = new Date()
+): string {
+  const [hStr, mStr] = time24.split(':');
+  const hour = Math.max(0, Math.min(23, parseInt(hStr || '7', 10) || 0));
+  const minute = Math.max(0, Math.min(59, parseInt(mStr || '0', 10) || 0));
+
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    hour,
+    minute,
+    0,
+    0
+  );
+  if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+
+  return `${toISO(target)}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+export function parseScheduledForLocal(scheduledFor: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(scheduledFor);
+  if (!match) return null;
+  const [, y, m, d, hh, mm] = match;
+  return new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), 0, 0);
+}
+
+export function evaluateAlarmTrigger(
+  alarm: CuteAlarmConfig,
+  now: Date = new Date()
+): 'idle' | 'ringing' | 'missed' {
+  if (!alarm.enabled || !alarm.scheduledFor) return 'idle';
+  const target = parseScheduledForLocal(alarm.scheduledFor);
+  if (!target) return 'idle';
+  const elapsedMs = now.getTime() - target.getTime();
+  if (elapsedMs < 0) return 'idle';
+  if (elapsedMs < CUTE_ALARM_RING_DURATION_SEC * 1000) return 'ringing';
+  return 'missed';
+}
+
+export function recordCuteAlarmCompleted(
+  alarm: CuteAlarmConfig,
+  todayIso: string
+): CuteAlarmConfig {
+  const completedDates = Array.from(new Set([...alarm.completedDates, todayIso]))
+    .sort()
+    .slice(-60);
+  // If previously marked missed today in edge case, remove today from missDates
+  const missDates = alarm.missDates.filter((d) => d !== todayIso);
+  return {
+    ...alarm,
+    enabled: false,
+    scheduledFor: '',
+    consecutiveMisses: 0,
+    missDates,
+    completedDates,
+  };
+}
+
+export function recordCuteAlarmMissed(
+  alarm: CuteAlarmConfig,
+  missIso: string
+): CuteAlarmConfig {
+  const missDates = Array.from(new Set([...alarm.missDates, missIso]))
+    .sort()
+    .slice(-60);
+  const completedDates = alarm.completedDates.filter((d) => d !== missIso);
+  return {
+    ...alarm,
+    enabled: false,
+    scheduledFor: '',
+    consecutiveMisses: Math.min(100, alarm.consecutiveMisses + 1),
+    missDates,
+    completedDates,
+  };
+}
 
 export const STATE_VERSION = 4;
 
@@ -257,6 +406,7 @@ export function getFreshState(
     weeklyWeights: [],
     mealTemplate: [],
     days: {},
+    cuteAlarm: getDefaultCuteAlarm(),
   };
 }
 
@@ -445,6 +595,7 @@ export function normalizeLoadedState(
     weeklyWeights: normalizedWeights,
     mealTemplate,
     days,
+    cuteAlarm: normalizeCuteAlarm(parsed.cuteAlarm),
   };
 }
 
@@ -505,20 +656,50 @@ export function isDayFollowed(dayObj: DayLog | undefined): boolean {
  * Exact Fire Streak formula:
  * - Fresh Day 1 (no days logged) => 0 ('zero')
  * - Follow consistently each day => streak increases (+1)
- * - Miss 1 day => fire drops to HALF (Math.floor(streak / 2)) with status 'halved'
- * - Miss 2 consecutive days => fire resets to ZERO (0) with status 'zero'
+ * - Miss 1 day OR miss Cute Alarm once => fire drops to HALF (Math.floor(streak / 2)) with status 'halved'
+ * - Miss 2 consecutive days OR miss Cute Alarm twice => fire resets to ZERO (0) with status 'zero'
  */
 export function computeFireStreak(
   days: Record<string, DayLog>,
-  todayIso: string
+  todayIso: string,
+  cuteAlarm?: CuteAlarmConfig
 ): StreakInfo {
-  const pastKeys = Object.keys(days)
+  const missSet = new Set(cuteAlarm?.missDates ?? []);
+  const completedSet = new Set(cuteAlarm?.completedDates ?? []);
+
+  const pastKeys = Array.from(
+    new Set([
+      ...Object.keys(days),
+      ...(cuteAlarm?.missDates ?? []),
+      ...(cuteAlarm?.completedDates ?? []),
+    ])
+  )
     .filter((iso) => iso < todayIso && /^\d{4}-\d{2}-\d{2}$/.test(iso))
     .sort();
 
   let streak = 0;
   let consecutiveMisses = 0;
+  let consecutiveAlarmMisses = 0;
   let status: StreakStatus = 'zero';
+  let alarmPenalty: 'none' | 'halved' | 'zero' = 'none';
+
+  const applyAlarmForDate = (iso: string) => {
+    if (missSet.has(iso)) {
+      consecutiveAlarmMisses += 1;
+      if (consecutiveAlarmMisses === 1) {
+        streak = Math.floor(streak / 2);
+        status = streak > 0 ? 'halved' : 'zero';
+        alarmPenalty = 'halved';
+      } else {
+        streak = 0;
+        status = 'zero';
+        alarmPenalty = 'zero';
+      }
+    } else if (completedSet.has(iso)) {
+      consecutiveAlarmMisses = 0;
+      alarmPenalty = 'none';
+    }
+  };
 
   if (pastKeys.length > 0) {
     const startIso = pastKeys[0];
@@ -533,6 +714,7 @@ export function computeFireStreak(
         streak += 1;
         consecutiveMisses = 0;
         status = 'full';
+        alarmPenalty = 'none';
       } else if (streak > 0) {
         consecutiveMisses += 1;
         if (consecutiveMisses === 1) {
@@ -546,6 +728,8 @@ export function computeFireStreak(
         consecutiveMisses += 1;
         status = 'zero';
       }
+
+      applyAlarmForDate(cursor);
       cursor = addDaysISO(cursor, 1);
     }
   }
@@ -557,7 +741,10 @@ export function computeFireStreak(
     streak += 1;
     consecutiveMisses = 0;
     status = 'full';
+    alarmPenalty = 'none';
   }
+
+  applyAlarmForDate(todayIso);
 
   const todayDt = parseISO(todayIso);
   const sundayIso = addDaysISO(todayIso, -todayDt.getDay());
@@ -584,6 +771,7 @@ export function computeFireStreak(
     status,
     missedYesterday,
     consecutiveMisses,
+    alarmPenalty,
     weekDays,
   };
 }

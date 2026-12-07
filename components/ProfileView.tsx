@@ -3,9 +3,11 @@
 import React, { useRef, useState } from 'react';
 import Image from 'next/image';
 import {
+  AlarmClock,
   ChevronLeft,
   ChevronRight,
   Download,
+  Droplets,
   LogOut,
   Minus,
   Plus,
@@ -13,6 +15,7 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import type {
   MacroSplitKey,
@@ -56,10 +59,14 @@ interface ProfileViewProps {
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onResetDemo: () => void;
+  onToggleCuteAlarm: (enabled: boolean) => void;
+  onChangeCuteAlarmTime: (time24: string) => void;
+  onTestCuteAlarm: () => void;
 }
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SPLIT_KEYS: MacroSplitKey[] = ['leanBulk', 'highProtein', 'balanced'];
+const ALARM_PRESETS = ['06:00', '07:00', '08:00'] as const;
 
 export default function ProfileView({
   user,
@@ -82,6 +89,9 @@ export default function ProfileView({
   onExportBackup,
   onImportBackup,
   onResetDemo,
+  onToggleCuteAlarm,
+  onChangeCuteAlarmTime,
+  onTestCuteAlarm,
 }: ProfileViewProps) {
   const [confirmReset, setConfirmReset] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
@@ -171,6 +181,139 @@ export default function ProfileView({
             Sign Out
           </button>
         </div>
+      </div>
+
+      {/* CUTE ALARM CARD (Optional One-Time Morning Wake-Up + Water Glass Photo Lock) */}
+      <div className="min-card p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-11 h-11 rounded-2xl bg-[var(--flame-soft)] text-[var(--flame-strong)] flex items-center justify-center shrink-0">
+              <AlarmClock className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2 className="text-[17px] font-extrabold tracking-tight leading-tight">
+                  Cute Alarm
+                </h2>
+                <span className="text-[10.5px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--surface-2)] text-[var(--text-secondary)]">
+                  One-time
+                </span>
+              </div>
+              <p className="text-[12.5px] text-[var(--text-secondary)] mt-0.5">
+                High-volume morning ring · Snap a glass of water photo to stop
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={state.cuteAlarm.enabled}
+            aria-label={state.cuteAlarm.enabled ? 'Turn off Cute Alarm' : 'Turn on Cute Alarm'}
+            onClick={() => onToggleCuteAlarm(!state.cuteAlarm.enabled)}
+            className={`relative w-13 h-8 rounded-full transition-colors duration-200 shrink-0 cursor-pointer ${
+              state.cuteAlarm.enabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+            }`}
+          >
+            <span
+              className={`absolute top-1 left-1 w-6 h-6 rounded-full bg-[var(--surface)] shadow-sm transition-transform duration-200 ${
+                state.cuteAlarm.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {/* Time Picker + Quick Morning Presets */}
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+          <div className="sm:col-span-5 min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <label
+              htmlFor="cute-alarm-time"
+              className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] shrink-0"
+            >
+              Wake Time
+            </label>
+            <input
+              id="cute-alarm-time"
+              type="time"
+              value={state.cuteAlarm.time}
+              onChange={(e) => {
+                if (e.target.value) onChangeCuteAlarmTime(e.target.value);
+              }}
+              className="bg-transparent text-[19px] font-extrabold font-mono-num text-right outline-none cursor-pointer"
+            />
+          </div>
+
+          <div className="sm:col-span-7 flex flex-wrap items-center gap-2">
+            {ALARM_PRESETS.map((preset) => {
+              const active = state.cuteAlarm.time === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onChangeCuteAlarmTime(preset)}
+                  className={`min-h-[38px] px-3 rounded-full text-[12px] font-bold font-mono-num transition-all cursor-pointer border ${
+                    active
+                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] border-[var(--accent)]'
+                      : 'min-subcard border-transparent text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {formatTime12h(preset)}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={onTestCuteAlarm}
+              className="apple-glass-btn min-h-[38px] px-3.5 rounded-full text-[12px] font-bold flex items-center gap-1.5 ml-auto cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              Test Ring
+            </button>
+          </div>
+        </div>
+
+        {/* Status + Accountability Rules */}
+        <div className="min-subcard px-3.5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[12px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Droplets className="w-4 h-4 text-[var(--text)] shrink-0" />
+            <span className="font-semibold text-[var(--text-secondary)]">
+              {state.cuteAlarm.enabled && state.cuteAlarm.scheduledFor ? (
+                <>
+                  Armed for{' '}
+                  <strong className="text-[var(--text)] font-mono-num">
+                    {getRelativeLabel(state.cuteAlarm.scheduledFor.slice(0, 10), todayIso)} ·{' '}
+                    {formatTime12h(state.cuteAlarm.time)}
+                  </strong>{' '}
+                  · Auto-stops after 3m
+                </>
+              ) : (
+                'Optional · Off until you switch it on for your next morning'
+              )}
+            </span>
+          </div>
+
+          <span
+            className={`text-[11px] font-bold font-mono-num shrink-0 ${
+              state.cuteAlarm.consecutiveMisses >= 2
+                ? 'text-[var(--danger)]'
+                : state.cuteAlarm.consecutiveMisses === 1
+                  ? 'text-[var(--flame-strong)]'
+                  : 'text-[var(--text-tertiary)]'
+            }`}
+          >
+            {state.cuteAlarm.consecutiveMisses >= 2
+              ? 'Missed 2× · Streak reset'
+              : state.cuteAlarm.consecutiveMisses === 1
+                ? 'Missed 1× · Streak halved'
+                : 'Miss 1× = ½ · Miss 2× = 0'}
+          </span>
+        </div>
+
+        <p className="text-[11.5px] text-[var(--text-tertiary)]">
+          No snooze or stop button while ringing — snap your glass of water before 3:00 runs out.
+          Keep CalRing open or installed for loud wake-up sound.
+        </p>
       </div>
 
       {/* MONTH REPORT SECTION (Transferred here in place of Rewards & Milestones) */}
