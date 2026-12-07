@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Sun,
 } from 'lucide-react';
+import PWAInstallButton from './PWAInstallButton';
 
 interface AuthGateProps {
   darkMode: boolean;
@@ -42,14 +43,17 @@ export function AuthGate({
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          className="apple-glass-btn w-[42px] h-[42px] rounded-full flex items-center justify-center cursor-pointer"
-        >
-          {darkMode ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
-        </button>
+        <div className="flex items-center gap-2">
+          <PWAInstallButton compact />
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="apple-glass-btn w-[42px] h-[42px] rounded-full flex items-center justify-center cursor-pointer"
+          >
+            {darkMode ? <Sun className="w-[18px] h-[18px]" /> : <Moon className="w-[18px] h-[18px]" />}
+          </button>
+        </div>
       </header>
 
       {/* Center Minimalist Card */}

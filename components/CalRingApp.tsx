@@ -57,6 +57,8 @@ import HomeView from './HomeView';
 import ProgressView from './ProgressView';
 import ProfileView from './ProfileView';
 import ScanCameraModal from './ScanCameraModal';
+import PWAInstallButton from './PWAInstallButton';
+import { usePWAInstall } from '@/hooks/usePWAInstall';
 import {
   AddMealModal,
   LogWeightModal,
@@ -90,6 +92,7 @@ function mapSignInError(err: unknown): string {
 }
 
 function CalRingAppInner() {
+  usePWAInstall();
   const [todayIso] = useState<string>(() => getTodayISO());
   const [state, setState] = useState<TrackerState>(() => getFreshState(getTodayISO()));
   const [authReady, setAuthReady] = useState<boolean>(false);
@@ -938,36 +941,39 @@ function CalRingAppInner() {
           </nav>
         </div>
 
-        {/* Bottom Fire Streak Summary */}
-        <button
-          type="button"
-          onClick={() => setStreakInfoOpen(true)}
-          className="min-subcard p-3.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:opacity-90 transition-opacity"
-        >
-          <div className="flex items-center gap-2.5">
-            <Flame
-              className={`w-5 h-5 ${
-                streak.status === 'zero'
-                  ? 'text-[var(--text-tertiary)] opacity-55'
-                  : streak.status === 'halved'
-                    ? 'text-[var(--flame)] opacity-75'
-                    : 'text-[var(--flame-strong)] fill-[var(--flame)]'
-              }`}
-            />
-            <div>
-              <p className="text-[13px] font-extrabold font-mono-num leading-tight">
-                {streak.count}d Streak
-              </p>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                {streak.status === 'halved'
-                  ? 'Half flame (1d miss)'
-                  : streak.status === 'zero'
-                    ? 'Complete today'
-                    : 'Active fire'}
-              </p>
+        {/* Bottom Install + Fire Streak Summary */}
+        <div className="space-y-2.5">
+          <PWAInstallButton />
+          <button
+            type="button"
+            onClick={() => setStreakInfoOpen(true)}
+            className="w-full min-subcard p-3.5 flex items-center justify-between gap-2 text-left cursor-pointer hover:opacity-90 transition-opacity"
+          >
+            <div className="flex items-center gap-2.5">
+              <Flame
+                className={`w-5 h-5 ${
+                  streak.status === 'zero'
+                    ? 'text-[var(--text-tertiary)] opacity-55'
+                    : streak.status === 'halved'
+                      ? 'text-[var(--flame)] opacity-75'
+                      : 'text-[var(--flame-strong)] fill-[var(--flame)]'
+                }`}
+              />
+              <div>
+                <p className="text-[13px] font-extrabold font-mono-num leading-tight">
+                  {streak.count}d Streak
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  {streak.status === 'halved'
+                    ? 'Half flame (1d miss)'
+                    : streak.status === 'zero'
+                      ? 'Complete today'
+                      : 'Active fire'}
+                </p>
+              </div>
             </div>
-          </div>
-        </button>
+          </button>
+        </div>
       </aside>
 
       {/* Main Content Area */}

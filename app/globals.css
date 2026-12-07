@@ -1,3 +1,4 @@
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
 @import "tailwindcss";
 @import "tw-animate-css";
 @custom-variant dark (&:where(.dark, .dark *));
@@ -54,7 +55,7 @@ html,
 body {
   background-color: var(--bg);
   color: var(--text);
-  font-family: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
   transition: background-color 0.22s ease, color 0.22s ease;
   overscroll-behavior-y: none;
 }

@@ -33,6 +33,7 @@ import {
   getOrCreateDay,
   getRelativeLabel,
 } from '@/lib/tracker';
+import PWAInstallButton from './PWAInstallButton';
 
 interface ProfileViewProps {
   user: UserAccountInfo;
@@ -160,6 +161,7 @@ export default function ProfileView({
             <SlidersHorizontal className="w-3.5 h-3.5" />
             Re-run Setup
           </button>
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onSignOut}
