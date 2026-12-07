@@ -3,31 +3,56 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import confetti from 'canvas-confetti';
+import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   BarChart3,
   Camera,
   Flame,
   Home,
+  Loader2,
   Moon,
   Plus,
   Sun,
   User,
 } from 'lucide-react';
-import type { MacroSplitKey, TabId, TrackerState } from '@/lib/types';
+import type {
+  MacroSplitKey,
+  OnboardingAnswers,
+  TabId,
+  TrackerState,
+  UserAccountInfo,
+  WeightEntry,
+} from '@/lib/types';
 import {
   addDaysISO,
+  applyOnboardingToState,
   computeDayStats,
   computeFireStreak,
   computeMonthSummary,
   formatShortMonthDay,
-  getDefaultState,
+  getFreshState,
   getMacroTargets,
   getOrCreateDay,
   getTodayISO,
   normalizeLoadedState,
   parseISO,
 } from '@/lib/tracker';
-import { loadTrackerState, saveTrackerState } from '@/lib/storage';
+import {
+  clearCachedUserState,
+  loadCachedUserState,
+  saveCachedUserState,
+} from '@/lib/storage';
+import { auth, googleProvider, testFirestoreConnection } from '@/lib/firebase';
+import {
+  importBackupToCloud,
+  loadUserCloudState,
+  resetUserCloudData,
+  saveDayLogToCloud,
+  saveWeightLogToCloud,
+  updateUserProfileFields,
+} from '@/lib/cloudSync';
+import { AppErrorBoundary, AuthGate } from './AuthGate';
+import OnboardingFlow from './OnboardingFlow';
 import HomeView from './HomeView';
 import ProgressView from './ProgressView';
 import ProfileView from './ProfileView';
@@ -47,10 +72,32 @@ const NAV_ITEMS: Array<{ id: TabId; label: string; icon: React.ElementType }> = 
   { id: 'profile', label: 'Profile', icon: User },
 ];
 
-export default function CalRingApp() {
+function mapSignInError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Sign-in was canceled. Tap Continue with Google to try again.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Pop-up was blocked by your browser. Please allow pop-ups for this site and try again.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This domain is not yet authorized in Firebase Authentication. Add it under Authentication → Settings → Authorized domains.';
+  }
+  return 'Could not sign in with Google right now. Please try again.';
+}
+
+function CalRingAppInner() {
   const [todayIso] = useState<string>(() => getTodayISO());
-  const [state, setState] = useState<TrackerState>(() => getDefaultState(getTodayISO()));
-  const [hydrated, setHydrated] = useState<boolean>(false);
+  const [state, setState] = useState<TrackerState>(() => getFreshState(getTodayISO()));
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [user, setUser] = useState<UserAccountInfo | null>(null);
+  const [cloudLoading, setCloudLoading] = useState<boolean>(false);
+  const [signingIn, setSigningIn] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [savingOnboarding, setSavingOnboarding] = useState<boolean>(false);
 
   const [tab, setTab] = useState<TabId>('home');
   const [scanOpen, setScanOpen] = useState<boolean>(false);
@@ -63,6 +110,10 @@ export default function CalRingApp() {
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const targetDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const remoteDayIdsRef = useRef<Set<string>>(new Set());
+  const remoteWeightIdsRef = useRef<Set<string>>(new Set());
+  const userRef = useRef<UserAccountInfo | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -70,25 +121,77 @@ export default function CalRingApp() {
     toastTimerRef.current = setTimeout(() => setToast(null), 2600);
   }, []);
 
-  // Hydrate persisted history from localStorage cleanly without synchronous setState in effect
+  // Firebase Auth listener + Firestore cloud hydration
   useEffect(() => {
-    let cancelled = false;
-    Promise.resolve().then(() => {
-      if (cancelled) return;
-      const loaded = loadTrackerState(todayIso);
-      setState(loaded);
-      setHydrated(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [todayIso]);
+    let active = true;
+    void testFirestoreConnection();
 
-  // Persist every change after hydration
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active) return;
+
+      if (!fbUser) {
+        userRef.current = null;
+        remoteDayIdsRef.current = new Set();
+        remoteWeightIdsRef.current = new Set();
+        setUser(null);
+        setCloudLoading(false);
+        setAuthReady(true);
+        setState((prev) => ({
+          ...getFreshState(todayIso),
+          darkMode: prev.darkMode,
+        }));
+        return;
+      }
+
+      const account: UserAccountInfo = {
+        uid: fbUser.uid,
+        displayName: fbUser.displayName || 'Rick',
+        email: fbUser.email || '',
+        photoURL: fbUser.photoURL || '',
+      };
+      userRef.current = account;
+      setUser(account);
+      setAuthError(null);
+
+      // Hydrate per-user local cache immediately for fast load, then sync authoritative Firestore
+      const cached = loadCachedUserState(account.uid, todayIso, account.displayName);
+      if (cached) {
+        setState(cached);
+        setAuthReady(true);
+      } else {
+        setCloudLoading(true);
+      }
+
+      try {
+        const cloud = await loadUserCloudState(account, todayIso);
+        if (!active) return;
+        remoteDayIdsRef.current = cloud.remoteDayIds;
+        remoteWeightIdsRef.current = cloud.remoteWeightIds;
+        setState(cloud.state);
+        saveCachedUserState(account.uid, cloud.state);
+      } catch (err) {
+        if (!active) return;
+        console.error('Failed to sync cloud state:', err);
+        showToast('Cloud sync issue — using local cache');
+      } finally {
+        if (active) {
+          setCloudLoading(false);
+          setAuthReady(true);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [todayIso, showToast]);
+
+  // Persist per-user local cache whenever signed-in state changes
   useEffect(() => {
-    if (!hydrated) return;
-    saveTrackerState(state);
-  }, [state, hydrated]);
+    if (!user || !authReady || cloudLoading) return;
+    saveCachedUserState(user.uid, state);
+  }, [user, authReady, cloudLoading, state]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -103,6 +206,7 @@ export default function CalRingApp() {
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      if (targetDebounceRef.current) clearTimeout(targetDebounceRef.current);
     };
   }, []);
 
@@ -143,24 +247,93 @@ export default function CalRingApp() {
     ? state.weeklyWeights[state.weeklyWeights.length - 1].kg
     : state.startWeight;
 
-  // Handlers
+  // Auth & Onboarding handlers
+  const handleSignInWithGoogle = useCallback(async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setAuthError(mapSignInError(err));
+    } finally {
+      setSigningIn(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOut(auth);
+      setTab('home');
+      setPlusMenuOpen(false);
+      setScanOpen(false);
+      showToast('Signed out');
+    } catch {
+      showToast('Could not sign out right now');
+    }
+  }, [showToast]);
+
+  const handleCompleteOnboarding = useCallback(
+    async (answers: OnboardingAnswers) => {
+      const currentUid = userRef.current?.uid;
+      if (!currentUid) return;
+
+      setSavingOnboarding(true);
+      const nextState = applyOnboardingToState(state, answers, todayIso);
+      setState(nextState);
+      saveCachedUserState(currentUid, nextState);
+
+      try {
+        await updateUserProfileFields(currentUid, {
+          onboardingCompleted: true,
+          goalFocus: nextState.goalFocus,
+          targetCalories: nextState.targetCalories,
+          macroSplit: nextState.macroSplit,
+          mealsPerDayTarget: nextState.mealsPerDayTarget,
+          startWeight: nextState.startWeight,
+          goalWeight: nextState.goalWeight,
+        });
+
+        if (answers.logInitialWeight) {
+          const todayEntry = nextState.weeklyWeights.find((w) => w.iso === todayIso);
+          if (todayEntry) {
+            await saveWeightLogToCloud(
+              currentUid,
+              todayEntry,
+              remoteWeightIdsRef.current
+            );
+          }
+        }
+        showToast('Setup saved — welcome to Day 1!');
+      } catch (err) {
+        console.error('Failed to save onboarding:', err);
+        showToast('Saved locally — cloud will retry');
+      } finally {
+        setSavingOnboarding(false);
+      }
+    },
+    [state, todayIso, showToast]
+  );
+
+  const handleRerunSetup = useCallback(() => {
+    const currentUid = userRef.current?.uid;
+    setState((prev) => ({ ...prev, onboardingCompleted: false }));
+    if (currentUid) {
+      void updateUserProfileFields(currentUid, { onboardingCompleted: false }).catch(
+        (err) => console.error('Failed to reopen onboarding:', err)
+      );
+    }
+  }, []);
+
+  // Navigation & View Handlers
   const handleSelectDate = useCallback((iso: string) => {
-    setState((prev) => {
-      const nextDays = prev.days[iso]
-        ? prev.days
-        : { ...prev.days, [iso]: getOrCreateDay(prev, iso) };
-      return { ...prev, activeDate: iso, days: nextDays };
-    });
+    setState((prev) => ({ ...prev, activeDate: iso }));
   }, []);
 
   const handleShiftWeek = useCallback((deltaDays: number) => {
-    setState((prev) => {
-      const nextIso = addDaysISO(prev.activeDate, deltaDays);
-      const nextDays = prev.days[nextIso]
-        ? prev.days
-        : { ...prev.days, [nextIso]: getOrCreateDay(prev, nextIso) };
-      return { ...prev, activeDate: nextIso, days: nextDays };
-    });
+    setState((prev) => ({
+      ...prev,
+      activeDate: addDaysISO(prev.activeDate, deltaDays),
+    }));
   }, []);
 
   const handleJumpToday = useCallback(() => {
@@ -168,19 +341,36 @@ export default function CalRingApp() {
   }, [handleSelectDate, todayIso]);
 
   const handleToggleTheme = useCallback(() => {
-    setState((prev) => ({ ...prev, darkMode: !prev.darkMode }));
+    const currentUid = userRef.current?.uid;
+    setState((prev) => {
+      const nextDark = !prev.darkMode;
+      if (currentUid) {
+        void updateUserProfileFields(currentUid, { darkMode: nextDark }).catch((err) =>
+          console.error('Failed to sync dark mode:', err)
+        );
+      }
+      return { ...prev, darkMode: nextDark };
+    });
   }, []);
 
   const handleToggleRingMode = useCallback(() => {
-    setState((prev) => ({
-      ...prev,
-      ringMode: prev.ringMode === 'eaten' ? 'left' : 'eaten',
-    }));
+    const currentUid = userRef.current?.uid;
+    setState((prev) => {
+      const nextMode = prev.ringMode === 'eaten' ? 'left' : 'eaten';
+      if (currentUid) {
+        void updateUserProfileFields(currentUid, { ringMode: nextMode }).catch((err) =>
+          console.error('Failed to sync ring mode:', err)
+        );
+      }
+      return { ...prev, ringMode: nextMode };
+    });
   }, []);
 
   const handleToggleMeal = useCallback(
     (mealId: string) => {
+      const currentUid = userRef.current?.uid;
       let celebrate = false;
+
       setState((prev) => {
         const day = getOrCreateDay(prev, prev.activeDate);
         const beforeStats = computeDayStats(day);
@@ -191,12 +381,22 @@ export default function CalRingApp() {
         const afterStats = computeDayStats(updatedDay);
 
         if (
-          (afterStats.completedCount === afterStats.totalPlanned &&
+          (afterStats.totalPlanned > 0 &&
+            afterStats.completedCount === afterStats.totalPlanned &&
             beforeStats.completedCount < beforeStats.totalPlanned) ||
           (afterStats.calories >= updatedDay.target &&
             beforeStats.calories < updatedDay.target)
         ) {
           celebrate = true;
+        }
+
+        if (currentUid) {
+          void saveDayLogToCloud(
+            currentUid,
+            prev.activeDate,
+            updatedDay,
+            remoteDayIdsRef.current
+          ).catch((err) => console.error('Failed to sync meal toggle:', err));
         }
 
         return {
@@ -223,14 +423,26 @@ export default function CalRingApp() {
 
   const handleDeleteMeal = useCallback(
     (mealId: string) => {
+      const currentUid = userRef.current?.uid;
       setState((prev) => {
         const day = getOrCreateDay(prev, prev.activeDate);
-        const updatedMeals = day.meals.filter((m) => m.id !== mealId);
+        const updatedDay = {
+          ...day,
+          meals: day.meals.filter((m) => m.id !== mealId),
+        };
+        if (currentUid) {
+          void saveDayLogToCloud(
+            currentUid,
+            prev.activeDate,
+            updatedDay,
+            remoteDayIdsRef.current
+          ).catch((err) => console.error('Failed to sync meal delete:', err));
+        }
         return {
           ...prev,
           days: {
             ...prev.days,
-            [prev.activeDate]: { ...day, meals: updatedMeals },
+            [prev.activeDate]: updatedDay,
           },
         };
       });
@@ -251,7 +463,9 @@ export default function CalRingApp() {
       eaten: boolean;
       saveToTemplate: boolean;
     }) => {
+      const currentUid = userRef.current?.uid;
       const id = `meal-${Date.now()}`;
+
       setState((prev) => {
         const day = getOrCreateDay(prev, prev.activeDate);
         const newMeal = {
@@ -278,18 +492,35 @@ export default function CalRingApp() {
                 carbs: payload.carbs,
                 fat: payload.fat,
               },
-            ]
+            ].slice(0, 12)
           : prev.mealTemplate;
+
+        const updatedDay = {
+          ...day,
+          meals: [...day.meals, newMeal],
+        };
+
+        if (currentUid) {
+          void saveDayLogToCloud(
+            currentUid,
+            prev.activeDate,
+            updatedDay,
+            remoteDayIdsRef.current
+          ).catch((err) => console.error('Failed to sync added meal:', err));
+
+          if (payload.saveToTemplate) {
+            void updateUserProfileFields(currentUid, {
+              mealTemplate: nextTemplate,
+            }).catch((err) => console.error('Failed to sync meal template:', err));
+          }
+        }
 
         return {
           ...prev,
           mealTemplate: nextTemplate,
           days: {
             ...prev.days,
-            [prev.activeDate]: {
-              ...day,
-              meals: [...day.meals, newMeal],
-            },
+            [prev.activeDate]: updatedDay,
           },
         };
       });
@@ -308,6 +539,7 @@ export default function CalRingApp() {
       carbs: number;
       fat: number;
     }) => {
+      const currentUid = userRef.current?.uid;
       setState((prev) => {
         const day = getOrCreateDay(prev, prev.activeDate);
         const scannedMeal = {
@@ -322,14 +554,23 @@ export default function CalRingApp() {
           eaten: true,
           scanned: true,
         };
+        const updatedDay = {
+          ...day,
+          meals: [...day.meals, scannedMeal],
+        };
+        if (currentUid) {
+          void saveDayLogToCloud(
+            currentUid,
+            prev.activeDate,
+            updatedDay,
+            remoteDayIdsRef.current
+          ).catch((err) => console.error('Failed to sync scanned meal:', err));
+        }
         return {
           ...prev,
           days: {
             ...prev.days,
-            [prev.activeDate]: {
-              ...day,
-              meals: [...day.meals, scannedMeal],
-            },
+            [prev.activeDate]: updatedDay,
           },
         };
       });
@@ -341,32 +582,63 @@ export default function CalRingApp() {
 
   const handleLogWeight = useCallback(
     (kg: number) => {
+      const currentUid = userRef.current?.uid;
+      const roundedKg = Math.round(kg * 10) / 10;
+      const label = formatShortMonthDay(todayIso);
+      const entry: WeightEntry = {
+        id: todayIso,
+        iso: todayIso,
+        label,
+        date: label,
+        kg: roundedKg,
+      };
+
       setState((prev) => {
-        const label = formatShortMonthDay(todayIso);
         const existingIdx = prev.weeklyWeights.findIndex((w) => w.iso === todayIso);
         const nextWeights = [...prev.weeklyWeights];
         if (existingIdx >= 0) {
-          nextWeights[existingIdx] = { ...nextWeights[existingIdx], kg };
+          nextWeights[existingIdx] = entry;
         } else {
-          nextWeights.push({
-            id: `w-${Date.now()}`,
-            iso: todayIso,
-            label,
-            date: label,
-            kg,
-          });
+          nextWeights.push(entry);
         }
         nextWeights.sort((a, b) => a.iso.localeCompare(b.iso));
-        return { ...prev, weeklyWeights: nextWeights };
+
+        // If this is the very first weigh-in ever logged, align startWeight with it
+        const shouldSetStart = prev.weeklyWeights.length === 0;
+        if (currentUid) {
+          void saveWeightLogToCloud(
+            currentUid,
+            entry,
+            remoteWeightIdsRef.current
+          ).catch((err) => console.error('Failed to sync weight log:', err));
+
+          if (shouldSetStart) {
+            void updateUserProfileFields(currentUid, {
+              startWeight: roundedKg,
+            }).catch((err) => console.error('Failed to sync startWeight:', err));
+          }
+        }
+
+        return {
+          ...prev,
+          startWeight: shouldSetStart ? roundedKg : prev.startWeight,
+          weeklyWeights: nextWeights,
+        };
       });
-      showToast(`Weight logged: ${kg.toFixed(1)} kg`);
+      showToast(`Weight logged: ${roundedKg.toFixed(1)} kg`);
     },
     [todayIso, showToast]
   );
 
   const handleUpdateWeightGoal = useCallback(
     (startWeight: number, goalWeight: number) => {
+      const currentUid = userRef.current?.uid;
       setState((prev) => ({ ...prev, startWeight, goalWeight }));
+      if (currentUid) {
+        void updateUserProfileFields(currentUid, { startWeight, goalWeight }).catch(
+          (err) => console.error('Failed to sync weight goal:', err)
+        );
+      }
       showToast(`Goal updated to ${goalWeight.toFixed(1)} kg`);
     },
     [showToast]
@@ -374,22 +646,52 @@ export default function CalRingApp() {
 
   const handleUpdateTargetCalories = useCallback(
     (kcal: number) => {
+      const currentUid = userRef.current?.uid;
       const clamped = Math.max(1500, Math.min(4500, Math.round(kcal / 50) * 50));
+      let updatedActiveDay: { iso: string; day: ReturnType<typeof getOrCreateDay> } | null = null;
+
       setState((prev) => {
         const nextDays = { ...prev.days };
         for (const [iso, d] of Object.entries(nextDays)) {
           if (iso >= todayIso || iso === prev.activeDate) {
             nextDays[iso] = { ...d, target: clamped };
+            if (iso === prev.activeDate) {
+              updatedActiveDay = { iso, day: nextDays[iso] };
+            }
           }
         }
         return { ...prev, targetCalories: clamped, days: nextDays };
       });
+
+      if (currentUid) {
+        if (targetDebounceRef.current) clearTimeout(targetDebounceRef.current);
+        targetDebounceRef.current = setTimeout(() => {
+          void updateUserProfileFields(currentUid, {
+            targetCalories: clamped,
+          }).catch((err) => console.error('Failed to sync target calories:', err));
+
+          if (updatedActiveDay && remoteDayIdsRef.current.has(updatedActiveDay.iso)) {
+            void saveDayLogToCloud(
+              currentUid,
+              updatedActiveDay.iso,
+              updatedActiveDay.day,
+              remoteDayIdsRef.current
+            ).catch((err) => console.error('Failed to sync day target:', err));
+          }
+        }, 350);
+      }
     },
     [todayIso]
   );
 
   const handleUpdateMacroSplit = useCallback((macroSplit: MacroSplitKey) => {
+    const currentUid = userRef.current?.uid;
     setState((prev) => ({ ...prev, macroSplit }));
+    if (currentUid) {
+      void updateUserProfileFields(currentUid, { macroSplit }).catch((err) =>
+        console.error('Failed to sync macro split:', err)
+      );
+    }
   }, []);
 
   const handleOpenYesterdayReport = useCallback(() => {
@@ -433,7 +735,7 @@ export default function CalRingApp() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `calring-rick-backup-${todayIso}.json`;
+    a.download = `calring-backup-${todayIso}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -443,13 +745,26 @@ export default function CalRingApp() {
 
   const handleImportBackup = useCallback(
     (file: File) => {
+      const currentUid = userRef.current?.uid;
       const reader = new FileReader();
       reader.onload = () => {
         try {
           const parsed: unknown = JSON.parse(String(reader.result || '{}'));
           const normalized = normalizeLoadedState(parsed, todayIso);
+          normalized.onboardingCompleted = true;
+          if (userRef.current?.displayName) {
+            normalized.displayName = userRef.current.displayName;
+          }
           setState(normalized);
-          showToast('Backup restored');
+          if (currentUid) {
+            void importBackupToCloud(
+              currentUid,
+              normalized,
+              remoteDayIdsRef.current,
+              remoteWeightIdsRef.current
+            ).catch((err) => console.error('Failed to sync imported backup:', err));
+          }
+          showToast('Backup restored to cloud');
         } catch {
           showToast('Invalid backup file');
         }
@@ -459,12 +774,98 @@ export default function CalRingApp() {
     [todayIso, showToast]
   );
 
-  const handleResetDemo = useCallback(() => {
-    const fresh = getDefaultState(todayIso);
-    setState(fresh);
-    showToast('Tracker reset');
-  }, [todayIso, showToast]);
+  const handleResetDemo = useCallback(async () => {
+    const currentUid = userRef.current?.uid;
+    const displayName = userRef.current?.displayName || state.displayName;
+    const fresh: TrackerState = {
+      ...getFreshState(todayIso, displayName),
+      onboardingCompleted: true,
+      darkMode: state.darkMode,
+      targetCalories: state.targetCalories,
+      macroSplit: state.macroSplit,
+      goalFocus: state.goalFocus,
+      mealsPerDayTarget: state.mealsPerDayTarget,
+      startWeight: state.startWeight,
+      goalWeight: state.goalWeight,
+    };
 
+    setState(fresh);
+    if (currentUid) {
+      clearCachedUserState(currentUid);
+      saveCachedUserState(currentUid, fresh);
+      try {
+        await resetUserCloudData(
+          currentUid,
+          fresh,
+          remoteDayIdsRef.current,
+          remoteWeightIdsRef.current,
+          false
+        );
+      } catch (err) {
+        console.error('Failed to reset cloud data:', err);
+      }
+    }
+    setTab('home');
+    showToast('Reset to Day 1 — fresh start!');
+  }, [
+    todayIso,
+    state.displayName,
+    state.darkMode,
+    state.targetCalories,
+    state.macroSplit,
+    state.goalFocus,
+    state.mealsPerDayTarget,
+    state.startWeight,
+    state.goalWeight,
+    showToast,
+  ]);
+
+  // 1. Auth/Cloud loading splash
+  if (!authReady || cloudLoading) {
+    return (
+      <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)] flex flex-col items-center justify-center gap-3 px-6">
+        <span className="w-12 h-12 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shadow-sm">
+          <Flame className="w-6 h-6 fill-current" />
+        </span>
+        <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text-secondary)]">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>{cloudLoading ? 'Loading your tracker...' : 'Starting CalRing...'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  // 2. Signed-out Google Sign-In Gate
+  if (!user) {
+    return (
+      <AuthGate
+        darkMode={state.darkMode}
+        signingIn={signingIn}
+        authError={authError}
+        onToggleTheme={handleToggleTheme}
+        onSignInWithGoogle={handleSignInWithGoogle}
+      />
+    );
+  }
+
+  // 3. First-time 4-Question Skippable Onboarding Flow
+  if (!state.onboardingCompleted) {
+    return (
+      <OnboardingFlow
+        displayName={state.displayName}
+        initialGoalFocus={state.goalFocus}
+        initialStartWeight={state.startWeight}
+        initialGoalWeight={state.goalWeight}
+        initialTargetCalories={state.targetCalories}
+        initialMacroSplit={state.macroSplit}
+        initialMealsPerDay={state.mealsPerDayTarget}
+        saving={savingOnboarding}
+        onComplete={handleCompleteOnboarding}
+      />
+    );
+  }
+
+  // 4. Signed-in Main Tracker App
   return (
     <div className="min-h-dvh bg-[var(--bg)] text-[var(--text)] flex flex-col md:flex-row">
       {/* Desktop Minimalist Sidebar */}
@@ -638,6 +1039,7 @@ export default function CalRingApp() {
                 transition={{ duration: 0.16 }}
               >
                 <ProfileView
+                  user={user}
                   state={state}
                   todayIso={todayIso}
                   streak={streak}
@@ -652,6 +1054,8 @@ export default function CalRingApp() {
                   onOpenAddMeal={() => setAddMealOpen(true)}
                   onDeleteMeal={handleDeleteMeal}
                   onOpenWeightGoal={() => setWeightGoalOpen(true)}
+                  onRerunSetup={handleRerunSetup}
+                  onSignOut={handleSignOut}
                   onExportBackup={handleExportBackup}
                   onImportBackup={handleImportBackup}
                   onResetDemo={handleResetDemo}
@@ -662,7 +1066,7 @@ export default function CalRingApp() {
         </div>
       </main>
 
-      {/* Mobile Floating Apple Liquid Glass Pill Nav + Floating "+" Action Button (Matching Reference Image 2) */}
+      {/* Mobile Floating Apple Liquid Glass Pill Nav + Floating "+" Action Button */}
       <div className="md:hidden fixed bottom-4 left-4 right-4 z-[60] flex items-center justify-between gap-3 max-w-md mx-auto pb-[env(safe-area-inset-bottom)] pointer-events-none">
         <nav
           aria-label="Mobile navigation"
@@ -781,5 +1185,13 @@ export default function CalRingApp() {
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+export default function CalRingApp() {
+  return (
+    <AppErrorBoundary>
+      <CalRingAppInner />
+    </AppErrorBoundary>
   );
 }

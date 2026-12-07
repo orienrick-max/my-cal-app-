@@ -1,31 +1,49 @@
 import type { TrackerState } from './types';
-import { getDefaultState, getTodayISO, normalizeLoadedState } from './tracker';
+import { getFreshState, getTodayISO, normalizeLoadedState } from './tracker';
 
-export const STORAGE_KEY = 'calring_pro_rick_personal_v2';
+const STORAGE_PREFIX = 'calring_pro_cloud_cache_v4_';
 
-export function loadTrackerState(todayIso: string = getTodayISO()): TrackerState {
-  if (typeof window === 'undefined') {
-    return getDefaultState(todayIso);
-  }
+export function loadCachedUserState(
+  uid: string,
+  todayIso: string = getTodayISO(),
+  displayName = 'User'
+): TrackerState | null {
+  if (typeof window === 'undefined' || !uid) return null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      const initial = getDefaultState(todayIso);
-      saveTrackerState(initial);
-      return initial;
-    }
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${uid}`);
+    if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
-    return normalizeLoadedState(parsed, todayIso);
+    const normalized = normalizeLoadedState(parsed, todayIso);
+    if (!normalized.displayName && displayName) {
+      normalized.displayName = displayName;
+    }
+    return normalized;
   } catch {
-    return getDefaultState(todayIso);
+    return null;
   }
 }
 
-export function saveTrackerState(state: TrackerState): void {
-  if (typeof window === 'undefined') return;
+export function saveCachedUserState(uid: string, state: TrackerState): void {
+  if (typeof window === 'undefined' || !uid) return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    window.localStorage.setItem(`${STORAGE_PREFIX}${uid}`, JSON.stringify(state));
   } catch {
     // Ignore storage quota errors cleanly
   }
+}
+
+export function clearCachedUserState(uid: string): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.removeItem(`${STORAGE_PREFIX}${uid}`);
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
+
+export function getInitialFreshState(
+  todayIso: string = getTodayISO(),
+  displayName = 'User'
+): TrackerState {
+  return getFreshState(todayIso, displayName);
 }

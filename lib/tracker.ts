@@ -1,11 +1,13 @@
 import type {
   DayLog,
   DayStats,
+  GoalFocusKey,
   MacroSplitKey,
   MacroTargets,
   MealTemplateItem,
   MonthCalendarCell,
   MonthSummary,
+  OnboardingAnswers,
   SampleDish,
   ScannedFoodResult,
   StreakInfo,
@@ -16,7 +18,7 @@ import type {
   WeekStreakDay,
 } from './types';
 
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 
 export const MACRO_SPLITS: Record<
   MacroSplitKey,
@@ -27,64 +29,48 @@ export const MACRO_SPLITS: Record<
   balanced: { label: 'Balanced', p: 0.3, c: 0.4, f: 0.3 },
 };
 
+export const GOAL_FOCUS_OPTIONS: Array<{
+  key: GoalFocusKey;
+  title: string;
+  subtitle: string;
+  recommendedKcal: number;
+  recommendedSplit: MacroSplitKey;
+}> = [
+  {
+    key: 'leanGain',
+    title: 'Lean Muscle Gain',
+    subtitle: 'Clean daily surplus with high protein',
+    recommendedKcal: 2800,
+    recommendedSplit: 'leanBulk',
+  },
+  {
+    key: 'steadyGain',
+    title: 'Steady Weight Gain',
+    subtitle: 'Comfortable everyday surplus for steady progress',
+    recommendedKcal: 2600,
+    recommendedSplit: 'balanced',
+  },
+  {
+    key: 'hardBulk',
+    title: 'Hard Bulk',
+    subtitle: 'Higher calorie target for faster weight gain',
+    recommendedKcal: 3200,
+    recommendedSplit: 'leanBulk',
+  },
+  {
+    key: 'maintain',
+    title: 'Maintain & Recomp',
+    subtitle: 'Hold weight steady while staying consistent',
+    recommendedKcal: 2400,
+    recommendedSplit: 'highProtein',
+  },
+];
+
 export const CALORIE_PRESETS = [
   { label: 'Maintain', kcal: 2400 },
   { label: 'Lean Gain', kcal: 2800 },
   { label: 'Hard Bulk', kcal: 3200 },
 ] as const;
-
-export const BASE_MEAL_TEMPLATE: MealTemplateItem[] = [
-  {
-    id: 'tpl-1',
-    time: '08:00',
-    slot: 'Breakfast',
-    name: 'Protein Oats, Peanut Butter & Banana',
-    calories: 580,
-    protein: 38,
-    carbs: 74,
-    fat: 15,
-  },
-  {
-    id: 'tpl-2',
-    time: '11:00',
-    slot: 'Mid-Morning',
-    name: 'Greek Yogurt, Whey & Almonds',
-    calories: 420,
-    protein: 36,
-    carbs: 32,
-    fat: 16,
-  },
-  {
-    id: 'tpl-3',
-    time: '13:30',
-    slot: 'Lunch',
-    name: 'Grilled Chicken, Rice & Avocado',
-    calories: 690,
-    protein: 52,
-    carbs: 76,
-    fat: 19,
-  },
-  {
-    id: 'tpl-4',
-    time: '17:00',
-    slot: 'Evening Snack',
-    name: 'Mass Shake & Boiled Eggs',
-    calories: 480,
-    protein: 38,
-    carbs: 56,
-    fat: 12,
-  },
-  {
-    id: 'tpl-5',
-    time: '20:30',
-    slot: 'Dinner',
-    name: 'Pan-Seared Salmon, Quinoa & Veggies',
-    calories: 630,
-    protein: 46,
-    carbs: 58,
-    fat: 22,
-  },
-];
 
 export const SAMPLE_DISHES: SampleDish[] = [
   {
@@ -207,6 +193,13 @@ export function formatNumber(n: number): string {
   return Math.round(n).toLocaleString('en-US');
 }
 
+export function getFirstName(displayName: string | null | undefined): string {
+  const cleaned = (displayName || '').trim();
+  if (!cleaned) return 'there';
+  const first = cleaned.split(/\s+/)[0];
+  return first.slice(0, 28) || 'there';
+}
+
 export function getCurrentTime24(now: Date = new Date()): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
@@ -223,7 +216,7 @@ export function inferMealSlotFromTime(time24: string): string {
 export function createDayFromTemplate(
   iso: string,
   target: number,
-  template: MealTemplateItem[] = BASE_MEAL_TEMPLATE,
+  template: MealTemplateItem[] = [],
   eatenCount = 0
 ): DayLog {
   return {
@@ -236,150 +229,159 @@ export function createDayFromTemplate(
   };
 }
 
-export function generateSeedHistory(
-  todayIso: string,
-  target = 2800,
-  template: MealTemplateItem[] = BASE_MEAL_TEMPLATE
-): Record<string, DayLog> {
-  const history: Record<string, DayLog> = {};
-
-  // Seed 60 past days with realistic consistency (strong 14-day active streak up to yesterday)
-  for (let i = 60; i >= 1; i--) {
-    const iso = addDaysISO(todayIso, -i);
-    if (i <= 14) {
-      const eatenCount = i % 4 === 0 ? 4 : 5;
-      history[iso] = createDayFromTemplate(iso, target, template, eatenCount);
-    } else if (i === 15 || i === 16) {
-      history[iso] = createDayFromTemplate(iso, target, template, 0);
-    } else {
-      const eatenCount = i % 7 === 0 ? 0 : i % 3 === 0 ? 4 : 5;
-      history[iso] = createDayFromTemplate(iso, target, template, eatenCount);
-    }
-  }
-
-  // Today: 2 meals completed so far
-  history[todayIso] = createDayFromTemplate(todayIso, target, template, 2);
-
-  // Pre-plan next 5 future days
-  for (let f = 1; f <= 5; f++) {
-    const fIso = addDaysISO(todayIso, f);
-    history[fIso] = createDayFromTemplate(fIso, target, template, 0);
-  }
-
-  return history;
-}
-
-function buildDefaultWeights(todayIso: string): WeightEntry[] {
-  const points = [
-    { daysAgo: 150, kg: 62.4 },
-    { daysAgo: 126, kg: 63.1 },
-    { daysAgo: 105, kg: 63.8 },
-    { daysAgo: 84, kg: 64.0 },
-    { daysAgo: 70, kg: 64.6 },
-    { daysAgo: 56, kg: 65.3 },
-    { daysAgo: 42, kg: 66.0 },
-    { daysAgo: 28, kg: 66.7 },
-    { daysAgo: 14, kg: 67.5 },
-    { daysAgo: 7, kg: 68.0 },
-    { daysAgo: 0, kg: 68.4 },
-  ];
-  return points.map((pt, idx) => {
-    const iso = addDaysISO(todayIso, -pt.daysAgo);
-    return {
-      id: `w-${idx + 1}`,
-      iso,
-      label: formatShortMonthDay(iso),
-      date: formatShortMonthDay(iso),
-      kg: pt.kg,
-    };
-  });
-}
-
-export function getDefaultState(todayIso: string = getTodayISO()): TrackerState {
+/**
+ * Brand-new Day 1 clean state: zero streak, zero calories, zero past history,
+ * empty daily meal plan ready for the user to add or scan their own meals.
+ */
+export function getFreshState(
+  todayIso: string = getTodayISO(),
+  displayName = 'Rick'
+): TrackerState {
   const dt = parseISO(todayIso);
-  const yesterdayIso = addDaysISO(todayIso, -1);
   return {
     version: STATE_VERSION,
+    displayName: displayName.trim() || 'Rick',
+    onboardingCompleted: false,
+    goalFocus: 'leanGain',
+    mealsPerDayTarget: 4,
     darkMode: false,
     ringMode: 'eaten',
     targetCalories: 2800,
     macroSplit: 'leanBulk',
     activeDate: todayIso,
-    selectedHistoryDate: yesterdayIso,
+    selectedHistoryDate: todayIso,
     calendarYear: dt.getFullYear(),
     calendarMonth: dt.getMonth(),
-    startWeight: 62.4,
-    goalWeight: 75.0,
-    weeklyWeights: buildDefaultWeights(todayIso),
-    mealTemplate: BASE_MEAL_TEMPLATE.map((m) => ({ ...m })),
-    days: generateSeedHistory(todayIso, 2800, BASE_MEAL_TEMPLATE),
+    startWeight: 65.0,
+    goalWeight: 72.0,
+    weeklyWeights: [],
+    mealTemplate: [],
+    days: {},
+  };
+}
+
+export function getDefaultState(todayIso: string = getTodayISO()): TrackerState {
+  return getFreshState(todayIso);
+}
+
+/**
+ * Applies the 4-question onboarding answers (or skipped defaults) to a fresh state.
+ * Always leaves meal lists empty so Day 1 begins cleanly with user-logged meals.
+ */
+export function applyOnboardingToState(
+  base: TrackerState,
+  answers: OnboardingAnswers,
+  todayIso: string
+): TrackerState {
+  const safeTarget = Math.max(
+    1500,
+    Math.min(4500, Math.round(answers.targetCalories / 50) * 50)
+  );
+  const safeStart = Math.max(30, Math.min(250, Math.round(answers.startWeight * 10) / 10));
+  const safeGoal = Math.max(30, Math.min(250, Math.round(answers.goalWeight * 10) / 10));
+  const safeMealsPerDay = Math.max(2, Math.min(8, Math.round(answers.mealsPerDayTarget)));
+
+  let nextWeights = [...base.weeklyWeights];
+  if (answers.logInitialWeight) {
+    const label = formatShortMonthDay(todayIso);
+    const existingIdx = nextWeights.findIndex((w) => w.iso === todayIso);
+    const entry: WeightEntry = {
+      id: todayIso,
+      iso: todayIso,
+      label,
+      date: label,
+      kg: safeStart,
+    };
+    if (existingIdx >= 0) {
+      nextWeights[existingIdx] = entry;
+    } else {
+      nextWeights = [...nextWeights, entry].sort((a, b) => a.iso.localeCompare(b.iso));
+    }
+  }
+
+  // Update target on today & future days if already present, without seeding fake meals
+  const nextDays: Record<string, DayLog> = { ...base.days };
+  for (const [iso, d] of Object.entries(nextDays)) {
+    if (iso >= todayIso) {
+      nextDays[iso] = { ...d, target: safeTarget };
+    }
+  }
+
+  return {
+    ...base,
+    onboardingCompleted: true,
+    goalFocus: answers.goalFocus,
+    targetCalories: safeTarget,
+    macroSplit: answers.macroSplit,
+    mealsPerDayTarget: safeMealsPerDay,
+    startWeight: safeStart,
+    goalWeight: safeGoal,
+    weeklyWeights: nextWeights,
+    days: nextDays,
   };
 }
 
 /**
- * Rollover-safe hydration: preserves all past days/months while ensuring
- * today & yesterday exist and upgrading older state structures cleanly.
+ * Rollover-safe hydration: preserves all real past days/months cleanly without
+ * injecting fake seeded history or default meals.
  */
 export function normalizeLoadedState(
   raw: unknown,
   todayIso: string = getTodayISO()
 ): TrackerState {
-  const fallback = getDefaultState(todayIso);
+  const fallback = getFreshState(todayIso);
   if (!raw || typeof raw !== 'object') return fallback;
 
   const parsed = raw as Partial<TrackerState>;
-  if (!parsed.days || typeof parsed.days !== 'object') return fallback;
-
   const targetCalories =
     typeof parsed.targetCalories === 'number' &&
     parsed.targetCalories >= 1500 &&
     parsed.targetCalories <= 4500
-      ? parsed.targetCalories
+      ? Math.round(parsed.targetCalories / 50) * 50
       : fallback.targetCalories;
 
-  const mealTemplate =
-    Array.isArray(parsed.mealTemplate) && parsed.mealTemplate.length > 0
-      ? parsed.mealTemplate
-      : fallback.mealTemplate;
+  const mealTemplate: MealTemplateItem[] = Array.isArray(parsed.mealTemplate)
+    ? parsed.mealTemplate.slice(0, 12)
+    : [];
 
   const days: Record<string, DayLog> = {};
-  for (const [iso, val] of Object.entries(parsed.days)) {
-    if (val && typeof val === 'object' && Array.isArray(val.meals)) {
-      days[iso] = {
-        target: typeof val.target === 'number' ? val.target : targetCalories,
-        meals: val.meals,
-      };
+  if (parsed.days && typeof parsed.days === 'object') {
+    for (const [iso, val] of Object.entries(parsed.days)) {
+      if (
+        /^\d{4}-\d{2}-\d{2}$/.test(iso) &&
+        val &&
+        typeof val === 'object' &&
+        Array.isArray(val.meals)
+      ) {
+        days[iso] = {
+          target:
+            typeof val.target === 'number' && val.target >= 1500 && val.target <= 4500
+              ? val.target
+              : targetCalories,
+          meals: val.meals.slice(0, 30),
+        };
+      }
     }
   }
 
-  if (!days[todayIso]) {
-    days[todayIso] = createDayFromTemplate(todayIso, targetCalories, mealTemplate, 0);
-  }
-  const yesterdayIso = addDaysISO(todayIso, -1);
-  if (!days[yesterdayIso]) {
-    days[yesterdayIso] = createDayFromTemplate(yesterdayIso, targetCalories, mealTemplate, 0);
-  }
-
-  const normalizedWeights: WeightEntry[] =
-    Array.isArray(parsed.weeklyWeights) && parsed.weeklyWeights.length > 0
-      ? parsed.weeklyWeights.map((w, idx) => {
-          const fallbackIso = addDaysISO(
-            todayIso,
-            -(parsed.weeklyWeights!.length - 1 - idx) * 7
-          );
+  const normalizedWeights: WeightEntry[] = Array.isArray(parsed.weeklyWeights)
+    ? parsed.weeklyWeights
+        .filter((w) => w && typeof w.kg === 'number' && w.kg >= 30 && w.kg <= 250)
+        .map((w, idx) => {
           const iso =
             typeof w.iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(w.iso)
               ? w.iso
-              : fallbackIso;
+              : addDaysISO(todayIso, -(parsed.weeklyWeights!.length - 1 - idx));
           return {
-            id: w.id || `w-${idx + 1}`,
+            id: w.id || iso,
             iso,
             label: w.label || formatShortMonthDay(iso),
             date: w.date || formatShortMonthDay(iso),
-            kg: Number(w.kg) || fallback.startWeight,
+            kg: Math.round(Number(w.kg) * 10) / 10,
           };
         })
-      : fallback.weeklyWeights;
+        .sort((a, b) => a.iso.localeCompare(b.iso))
+    : [];
 
   const dt = parseISO(todayIso);
   const macroSplit: MacroSplitKey =
@@ -387,8 +389,26 @@ export function normalizeLoadedState(
       ? parsed.macroSplit
       : fallback.macroSplit;
 
+  const validFocuses: GoalFocusKey[] = ['leanGain', 'steadyGain', 'hardBulk', 'maintain'];
+  const goalFocus: GoalFocusKey =
+    parsed.goalFocus && validFocuses.includes(parsed.goalFocus)
+      ? parsed.goalFocus
+      : fallback.goalFocus;
+
   return {
     version: STATE_VERSION,
+    displayName:
+      typeof parsed.displayName === 'string' && parsed.displayName.trim()
+        ? parsed.displayName.trim().slice(0, 80)
+        : fallback.displayName,
+    onboardingCompleted: Boolean(parsed.onboardingCompleted),
+    goalFocus,
+    mealsPerDayTarget:
+      typeof parsed.mealsPerDayTarget === 'number' &&
+      parsed.mealsPerDayTarget >= 2 &&
+      parsed.mealsPerDayTarget <= 8
+        ? Math.round(parsed.mealsPerDayTarget)
+        : fallback.mealsPerDayTarget,
     darkMode: Boolean(parsed.darkMode),
     ringMode: parsed.ringMode === 'left' ? 'left' : 'eaten',
     targetCalories,
@@ -401,7 +421,7 @@ export function normalizeLoadedState(
       typeof parsed.selectedHistoryDate === 'string' &&
       /^\d{4}-\d{2}-\d{2}$/.test(parsed.selectedHistoryDate)
         ? parsed.selectedHistoryDate
-        : yesterdayIso,
+        : todayIso,
     calendarYear:
       typeof parsed.calendarYear === 'number' ? parsed.calendarYear : dt.getFullYear(),
     calendarMonth:
@@ -411,12 +431,16 @@ export function normalizeLoadedState(
         ? parsed.calendarMonth
         : dt.getMonth(),
     startWeight:
-      typeof parsed.startWeight === 'number' && parsed.startWeight > 20
-        ? parsed.startWeight
+      typeof parsed.startWeight === 'number' &&
+      parsed.startWeight >= 30 &&
+      parsed.startWeight <= 250
+        ? Math.round(parsed.startWeight * 10) / 10
         : fallback.startWeight,
     goalWeight:
-      typeof parsed.goalWeight === 'number' && parsed.goalWeight > 20
-        ? parsed.goalWeight
+      typeof parsed.goalWeight === 'number' &&
+      parsed.goalWeight >= 30 &&
+      parsed.goalWeight <= 250
+        ? Math.round(parsed.goalWeight * 10) / 10
         : fallback.goalWeight,
     weeklyWeights: normalizedWeights,
     mealTemplate,
@@ -468,7 +492,7 @@ export function computeDayStats(dayObj: DayLog): DayStats {
 }
 
 /**
- * Determines whether a day qualifies as "followed" for Rick's Fire Streak:
+ * Determines whether a day qualifies as "followed" for the Fire Streak:
  * At least 60% of planned meals ticked OR 70% of daily calorie target reached.
  */
 export function isDayFollowed(dayObj: DayLog | undefined): boolean {
@@ -478,12 +502,11 @@ export function isDayFollowed(dayObj: DayLog | undefined): boolean {
 }
 
 /**
- * Rick's exact Fire Streak formula:
+ * Exact Fire Streak formula:
+ * - Fresh Day 1 (no days logged) => 0 ('zero')
  * - Follow consistently each day => streak increases (+1)
  * - Miss 1 day => fire drops to HALF (Math.floor(streak / 2)) with status 'halved'
  * - Miss 2 consecutive days => fire resets to ZERO (0) with status 'zero'
- * - Today is never penalized before the day ends; if today already meets the threshold,
- *   today immediately adds +1 and restores full flame.
  */
 export function computeFireStreak(
   days: Record<string, DayLog>,
@@ -498,7 +521,6 @@ export function computeFireStreak(
   let status: StreakStatus = 'zero';
 
   if (pastKeys.length > 0) {
-    // Walk continuously day-by-day from the earliest logged day up to yesterday
     const startIso = pastKeys[0];
     const yesterdayIso = addDaysISO(todayIso, -1);
 
@@ -530,7 +552,6 @@ export function computeFireStreak(
 
   const missedYesterday = consecutiveMisses === 1 && status === 'halved';
 
-  // Evaluate Today: if followed today, add +1 and restore full flame
   const todayFollowed = isDayFollowed(days[todayIso]);
   if (todayFollowed) {
     streak += 1;
@@ -538,7 +559,6 @@ export function computeFireStreak(
     status = 'full';
   }
 
-  // Build current Sun..Sat week strip for Progress streak card
   const todayDt = parseISO(todayIso);
   const sundayIso = addDaysISO(todayIso, -todayDt.getDay());
   const weekDays: WeekStreakDay[] = Array.from({ length: 7 }, (_, idx) => {
@@ -546,7 +566,10 @@ export function computeFireStreak(
     const isToday = iso === todayIso;
     const isFuture = iso > todayIso;
     const dayObj = days[iso];
-    const completed = !isFuture && (isDayFollowed(dayObj) || (isToday && computeDayStats(dayObj || { target: 0, meals: [] }).completedCount > 0));
+    const completed =
+      !isFuture &&
+      (isDayFollowed(dayObj) ||
+        (isToday && computeDayStats(dayObj || { target: 0, meals: [] }).completedCount > 0));
     return {
       iso,
       letter: DAY_LETTERS[idx],
@@ -565,7 +588,11 @@ export function computeFireStreak(
   };
 }
 
-export function getWeekStrip(activeDate: string, todayIso: string, days: Record<string, DayLog>) {
+export function getWeekStrip(
+  activeDate: string,
+  todayIso: string,
+  days: Record<string, DayLog>
+) {
   const activeDt = parseISO(activeDate);
   const sundayIso = addDaysISO(activeDate, -activeDt.getDay());
   return Array.from({ length: 7 }, (_, idx) => {
@@ -624,7 +651,7 @@ export function computeMonthSummary(
     let status: MonthCalendarCell['status'] = 'empty';
     let calories = 0;
 
-    if (dayData) {
+    if (dayData && dayData.meals.length > 0) {
       const st = computeDayStats(dayData);
       calories = st.calories;
       if (!isFuture && st.calories > 0) {

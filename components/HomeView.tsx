@@ -24,6 +24,7 @@ import {
   formatHumanDate,
   formatNumber,
   formatTime12h,
+  getFirstName,
   getWeekStrip,
 } from '@/lib/tracker';
 
@@ -61,7 +62,6 @@ export default function HomeView({
   activeDate,
   day,
   stats,
-  prevIso,
   prevDay,
   prevStats,
   macroTargets,
@@ -84,6 +84,8 @@ export default function HomeView({
 }: HomeViewProps) {
   const isToday = activeDate === todayIso;
   const isFuture = activeDate > todayIso;
+  const firstName = getFirstName(state.displayName);
+  const hasPrevHistory = prevStats.calories > 0 || prevStats.totalPlanned > 0;
 
   const weekDays = getWeekStrip(activeDate, todayIso, state.days);
 
@@ -103,11 +105,11 @@ export default function HomeView({
 
   return (
     <div className="space-y-4">
-      {/* Minimalist Top Bar: Welcome Rick + Fire Streak Pill beside Light/Dark Toggle */}
+      {/* Minimalist Top Bar: Personalized Welcome + Fire Streak Pill beside Light/Dark Toggle */}
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-[26px] sm:text-[30px] font-extrabold tracking-tight leading-tight truncate">
-            Welcome, Rick
+            Welcome, {firstName}
           </h1>
           <div className="flex items-center gap-2 mt-0.5">
             <span className="text-[12.5px] font-medium text-[var(--text-secondary)]">
@@ -342,28 +344,49 @@ export default function HomeView({
               </button>
             </div>
 
-            {/* Compact Yesterday Report Strip */}
-            <button
-              type="button"
-              onClick={onOpenYesterdayReport}
-              className="w-full min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform cursor-pointer"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] shrink-0">
-                  {isToday ? 'Yesterday' : 'Prev Day'}
+            {/* Compact Yesterday Report Strip (or Day-1 Fresh Start Strip) */}
+            {!hasPrevHistory && isToday ? (
+              <button
+                type="button"
+                onClick={onOpenScan}
+                className="w-full min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--green)] shrink-0">
+                    Fresh Start
+                  </span>
+                  <span className="text-[12.5px] font-semibold text-[var(--text-secondary)] truncate">
+                    Scan or add your first meal to start your streak
+                  </span>
+                </div>
+                <span className="text-[12px] font-bold text-[var(--text)] flex items-center gap-0.5 shrink-0">
+                  Scan
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </span>
-                <span className="text-[12.5px] font-bold font-mono-num truncate">
-                  {formatNumber(prevStats.calories)} / {formatNumber(prevDay.target)} kcal
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenYesterdayReport}
+                className="w-full min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2 text-left active:scale-[0.99] transition-transform cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-tertiary)] shrink-0">
+                    {isToday ? 'Yesterday' : 'Prev Day'}
+                  </span>
+                  <span className="text-[12.5px] font-bold font-mono-num truncate">
+                    {formatNumber(prevStats.calories)} / {formatNumber(prevDay.target)} kcal
+                  </span>
+                  <span className="text-[11.5px] text-[var(--text-secondary)] font-mono-num hidden sm:inline">
+                    · {prevStats.completedCount}/{prevStats.totalPlanned} meals
+                  </span>
+                </div>
+                <span className="text-[12px] font-bold text-[var(--text-secondary)] flex items-center gap-0.5 shrink-0">
+                  Report
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </span>
-                <span className="text-[11.5px] text-[var(--text-secondary)] font-mono-num hidden sm:inline">
-                  · {prevStats.completedCount}/{prevStats.totalPlanned} meals
-                </span>
-              </div>
-              <span className="text-[12px] font-bold text-[var(--text-secondary)] flex items-center gap-0.5 shrink-0">
-                Report
-                <ChevronRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
+              </button>
+            )}
           </div>
 
           {/* 3 Minimalist Macro Cards (Matching Reference Image 3) */}
@@ -414,9 +437,11 @@ export default function HomeView({
               <div>
                 <h2 className="text-[14.5px] font-bold">Daily Meal Plan</h2>
                 <p className="text-[12px] text-[var(--text-secondary)] font-mono-num">
-                  {stats.totalPlanned > 0 && stats.completedCount === stats.totalPlanned
-                    ? 'All planned meals completed'
-                    : `${stats.completedCount} of ${stats.totalPlanned} meals ticked`}
+                  {stats.totalPlanned === 0
+                    ? `Goal: ~${state.mealsPerDayTarget} meals/day · Start logging`
+                    : stats.completedCount === stats.totalPlanned
+                      ? 'All planned meals completed'
+                      : `${stats.completedCount} of ${stats.totalPlanned} meals ticked`}
                 </p>
               </div>
               <span className="text-[13px] font-extrabold font-mono-num text-[var(--text)]">
@@ -477,8 +502,37 @@ export default function HomeView({
           </div>
 
           {sortedMeals.length === 0 ? (
-            <div className="min-card p-6 text-center text-[var(--text-secondary)] text-[13.5px]">
-              No meals scheduled yet. Tap <strong>+</strong> to scan food or add a meal.
+            <div className="min-card p-6 text-center space-y-4">
+              <div className="space-y-1">
+                <p className="text-[15.5px] font-extrabold">
+                  {isToday ? 'Ready for your first meal' : 'No meals logged for this day'}
+                </p>
+                <p className="text-[13px] text-[var(--text-secondary)] max-w-xs mx-auto">
+                  Scan your plate with the live camera or add a meal slot to start filling your{' '}
+                  <span className="font-mono-num font-semibold text-[var(--text)]">
+                    {formatNumber(day.target)} kcal
+                  </span>{' '}
+                  ring.
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2.5 pt-0.5">
+                <button
+                  type="button"
+                  onClick={onOpenScan}
+                  className="min-h-[42px] px-4 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] text-[13px] font-bold flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer shadow-sm"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  Scan Food
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenAddMeal}
+                  className="apple-glass-btn min-h-[42px] px-4 rounded-full text-[13px] font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add Meal
+                </button>
+              </div>
             </div>
           ) : (
             <div className="space-y-2.5">

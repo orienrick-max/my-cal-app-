@@ -1,10 +1,29 @@
 export type MacroSplitKey = 'leanBulk' | 'highProtein' | 'balanced';
 
+export type GoalFocusKey = 'leanGain' | 'steadyGain' | 'hardBulk' | 'maintain';
+
 export type TabId = 'home' | 'progress' | 'profile';
 
 export type RingMode = 'eaten' | 'left';
 
 export type WeightRangeKey = '90D' | '6M' | '1Y' | 'ALL';
+
+export interface UserAccountInfo {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+}
+
+export interface OnboardingAnswers {
+  goalFocus: GoalFocusKey;
+  startWeight: number;
+  goalWeight: number;
+  logInitialWeight: boolean;
+  targetCalories: number;
+  macroSplit: MacroSplitKey;
+  mealsPerDayTarget: number;
+}
 
 export interface MealTemplateItem {
   id: string;
@@ -63,6 +82,10 @@ export interface SampleDish {
 
 export interface TrackerState {
   version: number;
+  displayName: string;
+  onboardingCompleted: boolean;
+  goalFocus: GoalFocusKey;
+  mealsPerDayTarget: number;
   darkMode: boolean;
   ringMode: RingMode;
   targetCalories: number;

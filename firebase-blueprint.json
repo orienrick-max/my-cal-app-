@@ -1,0 +1,209 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Personal settings, onboarding targets, and recurring meal plan for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google profile or onboarding",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email (owner-only PII)",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional Google avatar URL",
+          "maxLength": 500
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the 4-question onboarding setup has been completed or skipped"
+        },
+        "goalFocus": {
+          "type": "string",
+          "description": "Selected nutrition focus",
+          "enum": ["leanGain", "steadyGain", "hardBulk", "maintain"]
+        },
+        "targetCalories": {
+          "type": "number",
+          "description": "Daily calorie target in kcal (1500 to 4500)"
+        },
+        "macroSplit": {
+          "type": "string",
+          "description": "Macro ratio preset",
+          "enum": ["leanBulk", "highProtein", "balanced"]
+        },
+        "mealsPerDayTarget": {
+          "type": "number",
+          "description": "Preferred daily meal frequency (2 to 8)"
+        },
+        "startWeight": {
+          "type": "number",
+          "description": "Starting body weight in kg (30 to 250)"
+        },
+        "goalWeight": {
+          "type": "number",
+          "description": "Target body weight in kg (30 to 250)"
+        },
+        "darkMode": {
+          "type": "boolean",
+          "description": "Dark theme preference"
+        },
+        "ringMode": {
+          "type": "string",
+          "description": "Calorie ring display mode",
+          "enum": ["eaten", "left"]
+        },
+        "mealTemplate": {
+          "type": "array",
+          "description": "Bounded list (max 12) of user-saved recurring daily meal slots"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation (immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "photoURL",
+        "onboardingCompleted",
+        "goalFocus",
+        "targetCalories",
+        "macroSplit",
+        "mealsPerDayTarget",
+        "startWeight",
+        "goalWeight",
+        "darkMode",
+        "ringMode",
+        "mealTemplate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "Daily Meal Log",
+      "description": "Per-day calorie target and logged/scanned meals for a specific calendar date.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isoDate": {
+          "type": "string",
+          "description": "Calendar date in YYYY-MM-DD format matching document ID",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "target": {
+          "type": "number",
+          "description": "Daily calorie goal in kcal (1500 to 4500)"
+        },
+        "meals": {
+          "type": "array",
+          "description": "Bounded list (max 30) of meals for this day"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "isoDate", "target", "meals", "createdAt", "updatedAt"]
+    },
+    "WeightLog": {
+      "title": "Weight Entry",
+      "description": "Body weight measurement logged on a calendar date.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "iso": {
+          "type": "string",
+          "description": "Calendar date in YYYY-MM-DD format matching document ID",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "label": {
+          "type": "string",
+          "description": "Short chart axis label e.g. Dec 7",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "date": {
+          "type": "string",
+          "description": "Formatted date display string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "kg": {
+          "type": "number",
+          "description": "Recorded weight in kg (30 to 250)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (immutable)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "iso", "label", "date", "kg", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only user profile, settings, and onboarding targets."
+    },
+    "/users/{userId}/days/{dayId}": {
+      "schema": { "$ref": "#/entities/DailyLog" },
+      "description": "Owner-only daily meal and calorie logs keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/weights/{weightId}": {
+      "schema": { "$ref": "#/entities/WeightLog" },
+      "description": "Owner-only body weight logs keyed by YYYY-MM-DD."
+    }
+  }
+}

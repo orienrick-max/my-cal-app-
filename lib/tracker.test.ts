@@ -1,23 +1,144 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BASE_MEAL_TEMPLATE,
   addDaysISO,
+  applyOnboardingToState,
   computeDayStats,
   computeFireStreak,
   computeMonthSummary,
   createDayFromTemplate,
   filterWeightsByRange,
   formatTime12h,
-  getDefaultState,
+  getFirstName,
+  getFreshState,
   getMacroTargets,
   getRelativeLabel,
   normalizeLoadedState,
   scaleNutrition,
 } from './tracker';
-import type { DayLog, ScannedFoodResult } from './types';
+import type { DayLog, MealTemplateItem, ScannedFoodResult, WeightEntry } from './types';
 
-describe('CalRing Pro Minimalist Tracking & Fire Streak Logic', () => {
+const TEST_MEAL_TEMPLATE: MealTemplateItem[] = [
+  {
+    id: 'm1',
+    time: '08:00',
+    slot: 'Breakfast',
+    name: 'Oats, Whey & Peanut Butter',
+    calories: 620,
+    protein: 42,
+    carbs: 68,
+    fat: 18,
+  },
+  {
+    id: 'm2',
+    time: '11:00',
+    slot: 'Mid-Morning',
+    name: 'Greek Yogurt & Almonds',
+    calories: 380,
+    protein: 28,
+    carbs: 34,
+    fat: 14,
+  },
+  {
+    id: 'm3',
+    time: '13:30',
+    slot: 'Lunch',
+    name: 'Grilled Chicken Rice Bowl',
+    calories: 740,
+    protein: 56,
+    carbs: 82,
+    fat: 18,
+  },
+  {
+    id: 'm4',
+    time: '17:00',
+    slot: 'Pre-Workout',
+    name: 'Mass Gainer Shake',
+    calories: 520,
+    protein: 36,
+    carbs: 66,
+    fat: 12,
+  },
+  {
+    id: 'm5',
+    time: '20:30',
+    slot: 'Dinner',
+    name: 'Salmon, Quinoa & Greens',
+    calories: 540,
+    protein: 46,
+    carbs: 48,
+    fat: 18,
+  },
+];
+
+describe('CalRing Pro Minimalist Tracking, Fresh Day-1 & Fire Streak Logic', () => {
+  it('starts brand new at Day 1 with zero streak, zero meals, and zero fake history', () => {
+    const today = '2026-12-07';
+    const fresh = getFreshState(today, 'Rick Sharma');
+
+    assert.equal(fresh.onboardingCompleted, false);
+    assert.equal(getFirstName(fresh.displayName), 'Rick');
+    assert.equal(Object.keys(fresh.days).length, 0);
+    assert.equal(fresh.mealTemplate.length, 0);
+    assert.equal(fresh.weeklyWeights.length, 0);
+
+    const streak = computeFireStreak(fresh.days, today);
+    assert.equal(streak.count, 0);
+    assert.equal(streak.status, 'zero');
+
+    const month = computeMonthSummary(fresh, 2026, 11, today);
+    assert.equal(month.avgKcal, null);
+    assert.equal(month.goalHitDays, 0);
+    assert.equal(month.trackedDays, 0);
+  });
+
+  it('applies 4-question onboarding cleanly while keeping Day-1 meal list completely empty', () => {
+    const today = '2026-12-07';
+    const fresh = getFreshState(today, 'Rick');
+
+    const withWeight = applyOnboardingToState(
+      fresh,
+      {
+        goalFocus: 'hardBulk',
+        startWeight: 62.5,
+        goalWeight: 72.0,
+        logInitialWeight: true,
+        targetCalories: 3180,
+        macroSplit: 'leanBulk',
+        mealsPerDayTarget: 5,
+      },
+      today
+    );
+
+    assert.equal(withWeight.onboardingCompleted, true);
+    assert.equal(withWeight.goalFocus, 'hardBulk');
+    assert.equal(withWeight.targetCalories, 3200);
+    assert.equal(withWeight.startWeight, 62.5);
+    assert.equal(withWeight.goalWeight, 72.0);
+    assert.equal(withWeight.mealsPerDayTarget, 5);
+    assert.equal(withWeight.weeklyWeights.length, 1);
+    assert.equal(withWeight.weeklyWeights[0].kg, 62.5);
+    assert.equal(withWeight.mealTemplate.length, 0);
+    assert.equal(Object.keys(withWeight.days).length, 0);
+
+    // Skipping weight question should NOT log an initial weigh-in
+    const skippedWeight = applyOnboardingToState(
+      fresh,
+      {
+        goalFocus: 'leanGain',
+        startWeight: 65,
+        goalWeight: 72,
+        logInitialWeight: false,
+        targetCalories: 2800,
+        macroSplit: 'leanBulk',
+        mealsPerDayTarget: 4,
+      },
+      today
+    );
+    assert.equal(skippedWeight.onboardingCompleted, true);
+    assert.equal(skippedWeight.weeklyWeights.length, 0);
+  });
+
   it('computes ISO dates and relative labels accurately across month boundaries', () => {
     assert.equal(addDaysISO('2026-12-01', -1), '2026-11-30');
     assert.equal(addDaysISO('2026-12-31', 1), '2027-01-01');
@@ -51,16 +172,16 @@ describe('CalRing Pro Minimalist Tracking & Fire Streak Logic', () => {
     const days: Record<string, DayLog> = {};
     for (let i = 6; i >= 1; i--) {
       const iso = addDaysISO(today, -i);
-      days[iso] = createDayFromTemplate(iso, 2800, BASE_MEAL_TEMPLATE, 5);
+      days[iso] = createDayFromTemplate(iso, 2800, TEST_MEAL_TEMPLATE, 5);
     }
     // Today in progress (0 eaten yet) -> keeps full streak of 6
-    days[today] = createDayFromTemplate(today, 2800, BASE_MEAL_TEMPLATE, 0);
+    days[today] = createDayFromTemplate(today, 2800, TEST_MEAL_TEMPLATE, 0);
     const beforeTodayDone = computeFireStreak(days, today);
     assert.equal(beforeTodayDone.count, 6);
     assert.equal(beforeTodayDone.status, 'full');
 
-    // Follow today (3+ meals) -> streak increments to 7
-    days[today] = createDayFromTemplate(today, 2800, BASE_MEAL_TEMPLATE, 4);
+    // Follow today (4 meals) -> streak increments to 7
+    days[today] = createDayFromTemplate(today, 2800, TEST_MEAL_TEMPLATE, 4);
     const afterTodayDone = computeFireStreak(days, today);
     assert.equal(afterTodayDone.count, 7);
     assert.equal(afterTodayDone.status, 'full');
@@ -69,23 +190,19 @@ describe('CalRing Pro Minimalist Tracking & Fire Streak Logic', () => {
   it('cuts fire streak in HALF when missing exactly 1 day', () => {
     const today = '2026-12-10';
     const days: Record<string, DayLog> = {};
-    // 10 consecutive days followed (Nov 29 .. Dec 8)
     for (let i = 11; i >= 2; i--) {
       const iso = addDaysISO(today, -i);
-      days[iso] = createDayFromTemplate(iso, 2800, BASE_MEAL_TEMPLATE, 5);
+      days[iso] = createDayFromTemplate(iso, 2800, TEST_MEAL_TEMPLATE, 5);
     }
-    // Missed yesterday (Dec 9)
-    days['2026-12-09'] = createDayFromTemplate('2026-12-09', 2800, BASE_MEAL_TEMPLATE, 0);
-    // Today not completed yet
-    days[today] = createDayFromTemplate(today, 2800, BASE_MEAL_TEMPLATE, 1);
+    days['2026-12-09'] = createDayFromTemplate('2026-12-09', 2800, TEST_MEAL_TEMPLATE, 0);
+    days[today] = createDayFromTemplate(today, 2800, TEST_MEAL_TEMPLATE, 1);
 
     const halved = computeFireStreak(days, today);
     assert.equal(halved.count, 5, '10-day streak should halve to 5 after 1 missed day');
     assert.equal(halved.status, 'halved');
     assert.equal(halved.missedYesterday, true);
 
-    // Completing today restores full flame and increments from 5 -> 6
-    days[today] = createDayFromTemplate(today, 2800, BASE_MEAL_TEMPLATE, 4);
+    days[today] = createDayFromTemplate(today, 2800, TEST_MEAL_TEMPLATE, 4);
     const recovered = computeFireStreak(days, today);
     assert.equal(recovered.count, 6);
     assert.equal(recovered.status, 'full');
@@ -94,33 +211,30 @@ describe('CalRing Pro Minimalist Tracking & Fire Streak Logic', () => {
   it('resets fire streak to ZERO when missing 2 consecutive days', () => {
     const today = '2026-12-10';
     const days: Record<string, DayLog> = {};
-    // 8 consecutive days followed
     for (let i = 10; i >= 3; i--) {
       const iso = addDaysISO(today, -i);
-      days[iso] = createDayFromTemplate(iso, 2800, BASE_MEAL_TEMPLATE, 5);
+      days[iso] = createDayFromTemplate(iso, 2800, TEST_MEAL_TEMPLATE, 5);
     }
-    // Missed 2 consecutive days (Dec 8 & Dec 9)
-    days['2026-12-08'] = createDayFromTemplate('2026-12-08', 2800, BASE_MEAL_TEMPLATE, 0);
-    days['2026-12-09'] = createDayFromTemplate('2026-12-09', 2800, BASE_MEAL_TEMPLATE, 0);
-    days[today] = createDayFromTemplate(today, 2800, BASE_MEAL_TEMPLATE, 0);
+    days['2026-12-08'] = createDayFromTemplate('2026-12-08', 2800, TEST_MEAL_TEMPLATE, 0);
+    days['2026-12-09'] = createDayFromTemplate('2026-12-09', 2800, TEST_MEAL_TEMPLATE, 0);
+    days[today] = createDayFromTemplate(today, 2800, TEST_MEAL_TEMPLATE, 0);
 
     const zeroed = computeFireStreak(days, today);
     assert.equal(zeroed.count, 0, '2 consecutive missed days must reset streak to 0');
     assert.equal(zeroed.status, 'zero');
 
-    // Completing today starts fresh at 1
-    days[today] = createDayFromTemplate(today, 2800, BASE_MEAL_TEMPLATE, 4);
+    days[today] = createDayFromTemplate(today, 2800, TEST_MEAL_TEMPLATE, 4);
     const restarted = computeFireStreak(days, today);
     assert.equal(restarted.count, 1);
     assert.equal(restarted.status, 'full');
   });
 
-  it('preserves previous months and days when rolling over to a new calendar day', () => {
-    const oldState = getDefaultState('2026-12-06');
+  it('preserves real logged days across months when rolling over to a new calendar day', () => {
+    const oldState = getFreshState('2026-12-06', 'Rick');
     oldState.days['2026-10-15'] = createDayFromTemplate(
       '2026-10-15',
       3000,
-      oldState.mealTemplate,
+      TEST_MEAL_TEMPLATE,
       5
     );
     oldState.days['2026-10-15'].meals[0].name = 'Custom October Bulk Oats';
@@ -131,19 +245,30 @@ describe('CalRing Pro Minimalist Tracking & Fire Streak Logic', () => {
       rolledOver.days['2026-10-15'].meals[0].name,
       'Custom October Bulk Oats'
     );
-    assert.ok(rolledOver.days['2026-12-26']);
   });
 
   it('computes monthly summary KPIs and filters weight history ranges', () => {
-    const state = getDefaultState('2026-12-06');
+    const state = getFreshState('2026-12-06', 'Rick');
+    state.days['2026-12-05'] = createDayFromTemplate('2026-12-05', 2800, TEST_MEAL_TEMPLATE, 5);
+    state.days['2026-12-06'] = createDayFromTemplate('2026-12-06', 2800, TEST_MEAL_TEMPLATE, 4);
+
     const summary = computeMonthSummary(state, 2026, 11, '2026-12-06');
     assert.equal(summary.monthTitle, 'December 2026');
     assert.equal(summary.cells.length, 31);
-    assert.ok(summary.avgKcal !== null && summary.avgKcal > 1500);
+    assert.ok(summary.avgKcal !== null && summary.avgKcal > 2000);
+    assert.equal(summary.trackedDays, 2);
 
-    const range90 = filterWeightsByRange(state.weeklyWeights, '90D', '2026-12-06');
-    const rangeAll = filterWeightsByRange(state.weeklyWeights, 'ALL', '2026-12-06');
-    assert.ok(range90.length < rangeAll.length);
+    const weights: WeightEntry[] = [
+      { id: '1', iso: '2026-03-01', label: 'Mar 1', date: 'Mar 1', kg: 62.0 },
+      { id: '2', iso: '2026-06-01', label: 'Jun 1', date: 'Jun 1', kg: 64.0 },
+      { id: '3', iso: '2026-10-15', label: 'Oct 15', date: 'Oct 15', kg: 66.2 },
+      { id: '4', iso: '2026-11-20', label: 'Nov 20', date: 'Nov 20', kg: 67.1 },
+      { id: '5', iso: '2026-12-06', label: 'Dec 6', date: 'Dec 6', kg: 67.5 },
+    ];
+    const range90 = filterWeightsByRange(weights, '90D', '2026-12-06');
+    const rangeAll = filterWeightsByRange(weights, 'ALL', '2026-12-06');
+    assert.equal(range90.length, 3);
+    assert.equal(rangeAll.length, 5);
   });
 
   it('scales scanned nutrition and per-ingredient calories accurately', () => {
@@ -168,7 +293,7 @@ describe('CalRing Pro Minimalist Tracking & Fire Streak Logic', () => {
   });
 
   it('computes daily stats cleanly', () => {
-    const day = createDayFromTemplate('2026-12-06', 2800, BASE_MEAL_TEMPLATE, 2);
+    const day = createDayFromTemplate('2026-12-06', 2800, TEST_MEAL_TEMPLATE, 2);
     const stats = computeDayStats(day);
     assert.equal(stats.calories, 1000);
     assert.equal(stats.completedCount, 2);

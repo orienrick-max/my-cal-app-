@@ -1,0 +1,302 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidIsoDate(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasValidParentProfile(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'onboardingCompleted',
+          'goalFocus',
+          'targetCalories',
+          'macroSplit',
+          'mealsPerDayTarget',
+          'startWeight',
+          'goalWeight',
+          'darkMode',
+          'ringMode',
+          'mealTemplate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'onboardingCompleted',
+          'goalFocus',
+          'targetCalories',
+          'macroSplit',
+          'mealsPerDayTarget',
+          'startWeight',
+          'goalWeight',
+          'darkMode',
+          'ringMode',
+          'mealTemplate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.onboardingCompleted is bool
+        && data.goalFocus is string
+        && data.goalFocus in ['leanGain', 'steadyGain', 'hardBulk', 'maintain']
+        && data.targetCalories is number
+        && data.targetCalories >= 1500
+        && data.targetCalories <= 4500
+        && data.macroSplit is string
+        && data.macroSplit in ['leanBulk', 'highProtein', 'balanced']
+        && data.mealsPerDayTarget is number
+        && data.mealsPerDayTarget >= 2
+        && data.mealsPerDayTarget <= 8
+        && data.startWeight is number
+        && data.startWeight >= 30
+        && data.startWeight <= 250
+        && data.goalWeight is number
+        && data.goalWeight >= 30
+        && data.goalWeight <= 250
+        && data.darkMode is bool
+        && data.ringMode is string
+        && data.ringMode in ['eaten', 'left']
+        && data.mealTemplate is list
+        && data.mealTemplate.size() <= 12
+        && (
+          data.mealTemplate.size() == 0
+          || (
+            data.mealTemplate[0] is map
+            && data.mealTemplate[0].name is string
+            && data.mealTemplate[0].name.size() >= 1
+            && data.mealTemplate[0].name.size() <= 120
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDailyLog(data, userId, dayId) {
+      return data.keys().hasAll(['uid', 'isoDate', 'target', 'meals', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'isoDate', 'target', 'meals', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.isoDate is string
+        && data.isoDate == dayId
+        && isValidIsoDate(data.isoDate)
+        && data.target is number
+        && data.target >= 1500
+        && data.target <= 4500
+        && data.meals is list
+        && data.meals.size() <= 30
+        && (
+          data.meals.size() == 0
+          || (
+            data.meals[0] is map
+            && data.meals[0].name is string
+            && data.meals[0].name.size() >= 1
+            && data.meals[0].name.size() <= 120
+          )
+        )
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWeightLog(data, userId, weightId) {
+      return data.keys().hasAll(['uid', 'iso', 'label', 'date', 'kg', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'iso', 'label', 'date', 'kg', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.iso is string
+        && data.iso == weightId
+        && isValidIsoDate(data.iso)
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 24
+        && data.date is string
+        && data.date.size() >= 1
+        && data.date.size() <= 24
+        && data.kg is number
+        && data.kg >= 30
+        && data.kg <= 250
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Private User Profile (Owner-Only PII)
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Complete onboarding, reset to Day 1, or restore backup settings
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'photoURL',
+            'onboardingCompleted',
+            'goalFocus',
+            'targetCalories',
+            'macroSplit',
+            'mealsPerDayTarget',
+            'startWeight',
+            'goalWeight',
+            'darkMode',
+            'ringMode',
+            'mealTemplate',
+            'updatedAt'
+          ])
+          // Action: Update daily target / macro split / weight goals
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'targetCalories',
+            'macroSplit',
+            'startWeight',
+            'goalWeight',
+            'mealTemplate',
+            'updatedAt'
+          ])
+          // Action: Update UI preferences (dark mode / ring display)
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'darkMode',
+            'ringMode',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // Subcollection: Daily Meal & Calorie Logs
+      match /days/{dayId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(dayId);
+
+        allow list: if isVerifiedOwner(userId)
+          && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(dayId)
+          && isValidDailyLog(incoming(), userId, dayId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentProfile(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(dayId)
+          && isValidDailyLog(incoming(), userId, dayId)
+          && incoming().uid == existing().uid
+          && incoming().isoDate == existing().isoDate
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['target', 'meals', 'updatedAt'])
+          && hasValidParentProfile(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(dayId)
+          && hasValidParentProfile(userId);
+      }
+
+      // Subcollection: Body Weight Entries
+      match /weights/{weightId} {
+        allow get: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(weightId);
+
+        allow list: if isVerifiedOwner(userId)
+          && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(weightId)
+          && isValidWeightLog(incoming(), userId, weightId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentProfile(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(weightId)
+          && isValidWeightLog(incoming(), userId, weightId)
+          && incoming().uid == existing().uid
+          && incoming().iso == existing().iso
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'date', 'kg', 'updatedAt'])
+          && hasValidParentProfile(userId);
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidIsoDate(weightId)
+          && hasValidParentProfile(userId);
+      }
+    }
+  }
+}

@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
+import Image from 'next/image';
 import {
   ChevronLeft,
   ChevronRight,
   Download,
+  LogOut,
   Minus,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -17,6 +20,7 @@ import type {
   MonthSummary,
   StreakInfo,
   TrackerState,
+  UserAccountInfo,
 } from '@/lib/types';
 import {
   CALORIE_PRESETS,
@@ -25,11 +29,13 @@ import {
   formatLongDate,
   formatNumber,
   formatTime12h,
+  getFirstName,
   getOrCreateDay,
   getRelativeLabel,
 } from '@/lib/tracker';
 
 interface ProfileViewProps {
+  user: UserAccountInfo;
   state: TrackerState;
   todayIso: string;
   streak: StreakInfo;
@@ -44,6 +50,8 @@ interface ProfileViewProps {
   onOpenAddMeal: () => void;
   onDeleteMeal: (mealId: string) => void;
   onOpenWeightGoal: () => void;
+  onRerunSetup: () => void;
+  onSignOut: () => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
   onResetDemo: () => void;
@@ -53,6 +61,7 @@ const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SPLIT_KEYS: MacroSplitKey[] = ['leanBulk', 'highProtein', 'balanced'];
 
 export default function ProfileView({
+  user,
   state,
   todayIso,
   streak,
@@ -67,15 +76,19 @@ export default function ProfileView({
   onOpenAddMeal,
   onDeleteMeal,
   onOpenWeightGoal,
+  onRerunSetup,
+  onSignOut,
   onExportBackup,
   onImportBackup,
   onResetDemo,
 }: ProfileViewProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const weights = state.weeklyWeights;
-  const latestW = weights.length ? weights[weights.length - 1].kg : state.startWeight;
+  const latestW = weights.length ? weights[weights.length - 1].kg : null;
+  const initialLetter = getFirstName(state.displayName).charAt(0).toUpperCase() || 'U';
 
   // Selected day inside Month calendar report
   const selIso = state.selectedHistoryDate;
@@ -91,33 +104,71 @@ export default function ProfileView({
 
   return (
     <div className="space-y-4">
-      {/* Minimalist Profile Header */}
-      <div className="min-card p-5 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-14 h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center text-[22px] font-extrabold shrink-0">
-            R
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-[22px] font-extrabold tracking-tight leading-tight">Rick</h1>
-              <span className="text-[11.5px] font-bold px-2 py-0.5 rounded-full bg-[var(--flame-soft)] text-[var(--flame-strong)] font-mono-num">
-                {streak.count}d
-              </span>
+      {/* Minimalist Profile Header with Google Account Info */}
+      <div className="min-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            {user.photoURL && !avatarFailed ? (
+              <Image
+                src={user.photoURL}
+                alt={state.displayName}
+                width={56}
+                height={56}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="w-14 h-14 rounded-full object-cover border border-[var(--border)] shrink-0"
+              />
+            ) : (
+              <div className="w-14 h-14 rounded-full bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center text-[22px] font-extrabold shrink-0">
+                {initialLetter}
+              </div>
+            )}
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-[20px] sm:text-[22px] font-extrabold tracking-tight leading-tight truncate">
+                  {state.displayName}
+                </h1>
+                <span className="text-[11.5px] font-bold px-2 py-0.5 rounded-full bg-[var(--flame-soft)] text-[var(--flame-strong)] font-mono-num shrink-0">
+                  {streak.count}d
+                </span>
+              </div>
+              {user.email && (
+                <p className="text-[12px] text-[var(--text-tertiary)] truncate">{user.email}</p>
+              )}
+              <p className="text-[12.5px] font-medium text-[var(--text-secondary)] font-mono-num mt-0.5 truncate">
+                {latestW !== null ? latestW.toFixed(1) : '—'} → {state.goalWeight.toFixed(1)} kg ·{' '}
+                {formatNumber(state.targetCalories)} kcal
+              </p>
             </div>
-            <p className="text-[12.5px] font-medium text-[var(--text-secondary)] font-mono-num mt-0.5 truncate">
-              {latestW.toFixed(1)} → {state.goalWeight.toFixed(1)} kg ·{' '}
-              {formatNumber(state.targetCalories)} kcal
-            </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenWeightGoal}
-          className="apple-glass-btn min-h-[38px] px-3.5 py-1.5 rounded-full text-[12px] font-bold shrink-0 cursor-pointer"
-        >
-          Weight Goal
-        </button>
+        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--border)]">
+          <button
+            type="button"
+            onClick={onOpenWeightGoal}
+            className="apple-glass-btn min-h-[38px] px-3.5 py-1.5 rounded-full text-[12px] font-bold cursor-pointer"
+          >
+            Weight Goal
+          </button>
+          <button
+            type="button"
+            onClick={onRerunSetup}
+            className="apple-glass-btn min-h-[38px] px-3.5 py-1.5 rounded-full text-[12px] font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Re-run Setup
+          </button>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="apple-glass-btn min-h-[38px] px-3.5 py-1.5 rounded-full text-[12px] font-bold flex items-center gap-1.5 text-[var(--text-secondary)] hover:text-[var(--text)] ml-auto cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
+          </button>
+        </div>
       </div>
 
       {/* MONTH REPORT SECTION (Transferred here in place of Rewards & Milestones) */}
@@ -282,30 +333,36 @@ export default function ProfileView({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            {sortedSelMeals.map((m) => (
-              <div
-                key={m.id}
-                className="min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <p className="text-[13px] font-bold truncate">{m.name}</p>
-                  <p className="text-[11px] text-[var(--text-secondary)] font-mono-num">
-                    {formatTime12h(m.time)} · {m.calories} kcal
-                  </p>
-                </div>
-                <span
-                  className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
-                    m.eaten
-                      ? 'bg-[var(--green-soft)] text-[var(--green)]'
-                      : 'bg-[var(--surface)] text-[var(--text-secondary)]'
-                  }`}
+          {sortedSelMeals.length === 0 ? (
+            <div className="min-subcard p-4 text-center text-[12.5px] text-[var(--text-secondary)]">
+              No meals logged on this day yet.
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {sortedSelMeals.map((m) => (
+                <div
+                  key={m.id}
+                  className="min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
-                  {m.eaten ? 'Eaten' : isSelFuture ? 'Planned' : 'Pending'}
-                </span>
-              </div>
-            ))}
-          </div>
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-bold truncate">{m.name}</p>
+                    <p className="text-[11px] text-[var(--text-secondary)] font-mono-num">
+                      {formatTime12h(m.time)} · {m.calories} kcal
+                    </p>
+                  </div>
+                  <span
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                      m.eaten
+                        ? 'bg-[var(--green-soft)] text-[var(--green)]'
+                        : 'bg-[var(--surface)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m.eaten ? 'Eaten' : isSelFuture ? 'Planned' : 'Pending'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -423,7 +480,8 @@ export default function ProfileView({
               <div>
                 <h2 className="text-[16px] font-extrabold">Meal Schedule</h2>
                 <p className="text-[12px] text-[var(--text-secondary)] font-mono-num">
-                  Planned: <strong className="text-[var(--text)]">{formatNumber(plannedSum)} kcal</strong>
+                  Planned:{' '}
+                  <strong className="text-[var(--text)]">{formatNumber(plannedSum)} kcal</strong>
                 </p>
               </div>
               <button
@@ -436,32 +494,39 @@ export default function ProfileView({
               </button>
             </div>
 
-            <div className="space-y-2">
-              {activeMeals.map((m) => (
-                <div
-                  key={m.id}
-                  className="min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <p className="text-[13px] font-bold truncate">{m.name}</p>
-                    <p className="text-[11px] text-[var(--text-secondary)] font-mono-num">
-                      {formatTime12h(m.time)} · {m.slot} · {m.calories} kcal
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteMeal(m.id)}
-                    aria-label={`Remove ${m.name}`}
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--danger)] cursor-pointer shrink-0"
+            {activeMeals.length === 0 ? (
+              <div className="min-subcard p-4 text-center text-[12.5px] text-[var(--text-secondary)]">
+                No meals added yet. Tap <strong>New Slot</strong> or scan your food to build your
+                day.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {activeMeals.map((m) => (
+                  <div
+                    key={m.id}
+                    className="min-subcard px-3.5 py-2.5 flex items-center justify-between gap-2"
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-bold truncate">{m.name}</p>
+                      <p className="text-[11px] text-[var(--text-secondary)] font-mono-num">
+                        {formatTime12h(m.time)} · {m.slot} · {m.calories} kcal
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMeal(m.id)}
+                      aria-label={`Remove ${m.name}`}
+                      className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-tertiary)] hover:text-[var(--danger)] cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Personal History Backup */}
+          {/* Personal History Backup & True Day-1 Reset */}
           <div className="min-card p-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <button
@@ -501,7 +566,7 @@ export default function ProfileView({
                 className="text-[12px] font-semibold text-[var(--text-tertiary)] hover:text-[var(--danger)] flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Reset
+                Reset Day 1
               </button>
             ) : (
               <div className="flex items-center gap-1.5">
@@ -513,7 +578,7 @@ export default function ProfileView({
                   }}
                   className="px-3 py-1 rounded-full text-[11.5px] font-bold bg-[var(--danger)] text-white cursor-pointer"
                 >
-                  Confirm
+                  Confirm Reset
                 </button>
                 <button
                   type="button"
